@@ -162,6 +162,20 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;back
 .qmeta{display:flex;justify-content:space-between;align-items:center;font-weight:800;color:var(--muted);font-size:14px;margin-bottom:6px}
 .badge{font-size:12px;padding:3px 10px;border-radius:99px;background:color-mix(in srgb,var(--s) 22%,var(--surface));color:var(--ink)}
 .qtext{font-size:17.5px;overflow-x:auto}
+
+.ask{display:none;margin-top:14px;border-top:1px dashed var(--line,#e5d9c3);padding-top:10px}
+body.can-ask .ask{display:block}
+.ask summary{cursor:pointer;font-weight:700;color:var(--ink,#2b2118)}
+.ask-log{display:flex;flex-direction:column;gap:8px;margin:10px 0;max-height:420px;overflow-y:auto}
+.ask-log:empty{display:none}
+.msg{padding:9px 12px;border-radius:14px;max-width:92%;line-height:1.5;overflow-x:auto}
+.msg.user{align-self:flex-end;background:#FFE9A8;color:#3b2a00}
+.msg.assistant{align-self:flex-start;background:var(--bg2);color:var(--ink,#2b2118)}
+.msg.thinking{opacity:.7;font-style:italic}
+.ask-f{display:flex;gap:8px;flex-wrap:wrap}
+.ask-f input{flex:1 1 200px;min-width:0;padding:9px 12px;border-radius:12px;border:2px solid var(--line,#e5d9c3);font:inherit;background:var(--surface);color:inherit}
+.ask-f [hidden]{display:none}
+.ask-note{font-size:12.5px;margin:6px 0 0}
 .srcb{display:inline-block;font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:999px;background:#FFE9A8;color:#4a3300;margin:0 0 8px;opacity:.95}
 .qtext p{margin:.4em 0}
 .opts{display:grid;gap:10px;margin-top:14px}
@@ -1559,6 +1573,1044 @@ function buildExam() {
     { title: 'Teil II: Multiple-Choice-Fragen (60 Punkte)', note: 'Jede Frage hat genau eine richtige Antwort.', groups: [{ title: 'Aufgabe 2 (35 Punkte)', items: mk(A2) }, { title: 'Aufgabe 3 (25 Punkte)', items: mk(A3) }] }] };
 }
 
+// ================= Echte Altklausur-Aufgaben =================
+// Quelle: „Mathe A HS26 – Alte Prüfungen 2011–2025“ (Prof. Dr. E. De Giorgi, Universität St.Gallen).
+// Aufgaben sinngemäss übernommen, Lösungen selbst gerechnet und im Test nachgeprüft.
+const REAL = [];
+const EXN = { H: 'Hauptprüfung', N: 'Nachholprüfung', N2: 'Nachholprüfung (2. Termin)' };
+// src: 'HS2024 H A2 F1'
+function srcText(s) { const [hs, t, a, f] = s.split(' '); return `Altklausur ${hs.replace('HS', 'HS ')} · ${EXN[t]}${a ? ' · Aufgabe ' + a.slice(1) : ''}${f ? (f[0] === 'F' ? ', Frage ' + f.slice(1) : ' (' + f + ')') : ''}`; }
+function real(topic, src, make) { REAL.push({ topic, src, make: () => Object.assign(make(), { src: srcText(src), real: true }) }); }
+
+// ---- Logik-Helfer: Antworten per Wahrheitstabelle bestimmen ----
+const AB = [[true, true], [true, false], [false, true], [false, false]];
+const WFs = (b) => (b ? 'W' : 'F');
+const asg = (A, B) => `$A=${WFs(A)},\\ B=${WFs(B)}$`;
+const rIsTaut = (f) => AB.every(([A, B]) => f(A, B));
+const isContra = (f) => AB.every(([A, B]) => !f(A, B));
+const same = (f, g) => AB.every(([A, B]) => f(A, B) === g(A, B));
+const diffAt = (f, g) => AB.find(([A, B]) => f(A, B) !== g(A, B));
+const NONE = 'Keine der obigen Antworten ist richtig.';
+// kind: taut | notTaut | contra | equivTo | notEquivTo | pairs
+function logicMC(q, kind, opts, target, sol) {
+  const res = opts.map((o) => {
+    if (o.none) return { o, ok: null };
+    let ok, why;
+    if (kind === 'taut') { ok = rIsTaut(o.f); if (!ok) { const [A, B] = AB.find(([A, B]) => !o.f(A, B)); why = `Keine Tautologie: Bei ${asg(A, B)} ist die Aussage falsch.`; } }
+    if (kind === 'notTaut') { ok = !rIsTaut(o.f); if (!ok) why = 'Das ist eine Tautologie: In allen vier Zeilen der Wahrheitstabelle steht W.'; }
+    if (kind === 'contra') { ok = isContra(o.f); if (!ok) { const [A, B] = AB.find(([A, B]) => o.f(A, B)); why = `Kein Widerspruch: Bei ${asg(A, B)} ist die Aussage wahr.`; } }
+    if (kind === 'equivTo') { ok = same(o.f, target); if (!ok) { const [A, B] = diffAt(o.f, target); why = `Nicht äquivalent: Bei ${asg(A, B)} ist die eine Aussage ${WFs(target(A, B))}, diese aber ${WFs(o.f(A, B))}.`; } }
+    if (kind === 'notEquivTo') { ok = !same(o.f, target); if (!ok) why = 'Diese Aussage ist äquivalent (gleiche Wahrheitstabelle), also nicht die gesuchte.'; }
+    if (kind === 'pairs') { ok = same(o.f, o.g); if (!ok) { const [A, B] = diffAt(o.f, o.g); why = `Bei ${asg(A, B)} ist die erste Aussage ${WFs(o.f(A, B))}, die zweite ${WFs(o.g(A, B))}. Also nicht äquivalent.`; } }
+    return { o, ok, why };
+  });
+  const anyOk = res.some((r) => r.ok === true);
+  res.forEach((r) => { if (r.ok === null) { r.ok = !anyOk; r.why = 'Doch: Eine der anderen Antworten ist richtig. Prüfe sie mit einer Wahrheitstabelle.'; } });
+  const right = res.filter((r) => r.ok);
+  if (right.length !== 1) throw new Error('logicMC: ' + right.length + ' richtige Antworten bei ' + q.slice(0, 60));
+  return MC(q, right[0].o.t, res.filter((r) => !r.ok).map((r) => ({ t: r.o.t, why: r.why })), sol);
+}
+const im = (a, b) => !a || b;
+
+// ---------- 1.1 Aussagenlogik ----------
+real('1.1', 'HS2021 H A2 F1', () => logicMC('$A$ und $B$ seien zwei Aussagen. Welche der folgenden zwei zusammengesetzten Aussagen sind äquivalent?', 'pairs', [
+  { t: T`$A\Rightarrow\lnot B$ und $\lnot(A\land B)$`, f: (A, B) => im(A, !B), g: (A, B) => !(A && B) },
+  { t: T`$A\land B$ und $\lnot(A\land B)$`, f: (A, B) => A && B, g: (A, B) => !(A && B) },
+  { t: T`$A\Rightarrow B$ und $A\land B$`, f: (A, B) => im(A, B), g: (A, B) => A && B },
+  { t: NONE, none: true }], null,
+  '<p>$A\\Rightarrow\\lnot B$ ist gleich $\\lnot A\\lor\\lnot B$, und nach De Morgan ist $\\lnot(A\\land B)=\\lnot A\\lor\\lnot B$. Beide sind nur bei $A=B=W$ falsch.</p>' + ttable([{ label: T`A\Rightarrow\lnot B`, f: (A, B) => im(A, !B) }, { label: T`\lnot(A\land B)`, f: (A, B) => !(A && B) }])));
+real('1.1', 'HS2021 H A2 F2', () => logicMC('Welche der folgenden zusammengesetzten Aussagen ist <b>keine</b> Tautologie?', 'notTaut', [
+  { t: T`$(\lnot A\lor\lnot B)\Leftrightarrow\lnot(A\land B)$`, f: (A, B) => (!A || !B) === !(A && B) },
+  { t: T`$A\Rightarrow(B\Rightarrow A)$`, f: (A, B) => im(A, im(B, A)) },
+  { t: T`$((A\Rightarrow B)\land\lnot B)\Rightarrow\lnot A$`, f: (A, B) => im(im(A, B) && !B, !A) },
+  { t: T`$\lnot(\lnot A\land\lnot B)\lor B$`, f: (A, B) => !(!A && !B) || B }], null,
+  '<p>$\\lnot(\\lnot A\\land\\lnot B)=A\\lor B$ (De Morgan), also ist $\\lnot(\\lnot A\\land\\lnot B)\\lor B=A\\lor B$. Bei $A=B=F$ ist das falsch, also keine Tautologie. Die anderen drei sind Tautologien (De Morgan, „Wahres folgt aus allem“, Modus tollens).</p>'));
+real('1.1', 'HS2022 H A2 F2', () => logicMC('Welche der folgenden zusammengesetzten Aussagen ist eine Tautologie?', 'taut', [
+  { t: T`$(A\Rightarrow B)\land(B\Rightarrow A)$`, f: (A, B) => im(A, B) && im(B, A) },
+  { t: T`$((A\land B)\Rightarrow B)\lor A$`, f: (A, B) => im(A && B, B) || A },
+  { t: T`$((A\lor B)\Rightarrow B)\lor B$`, f: (A, B) => im(A || B, B) || B },
+  { t: T`$(A\Rightarrow B)\lor\lnot A\lor B$`, f: (A, B) => im(A, B) || !A || B }], null,
+  '<p>$(A\\land B)\\Rightarrow B$ ist immer wahr: Wenn $A\\land B$ gilt, gilt insbesondere $B$. Eine Oder-Verknüpfung mit etwas immer Wahrem ist wieder immer wahr.</p>'));
+real('1.1', 'HS2022 N A2 F2', () => logicMC('Welche der folgenden zusammengesetzten Aussagen ist ein Widerspruch (immer falsch)?', 'contra', [
+  { t: T`$((A\land B)\Rightarrow B)\lor A$`, f: (A, B) => im(A && B, B) || A },
+  { t: T`$(A\Rightarrow B)\lor\lnot A\lor B$`, f: (A, B) => im(A, B) || !A || B },
+  { t: T`$B\land\lnot(A\Rightarrow B)$`, f: (A, B) => B && !im(A, B) },
+  { t: NONE, none: true }], null,
+  '<p>$\\lnot(A\\Rightarrow B)=A\\land\\lnot B$. Damit ist $B\\land\\lnot(A\\Rightarrow B)=B\\land A\\land\\lnot B$, und $B\\land\\lnot B$ ist immer falsch.</p>'));
+real('1.1', 'HS2023 H A2 F1', () => logicMC('Seien $A$ und $B$ zwei Aussagen. Die zusammengesetzte Aussage $\\lnot(A\\land B)$ ist äquivalent zu …', 'equivTo', [
+  { t: T`$A\lor B$`, f: (A, B) => A || B },
+  { t: T`$A\Rightarrow\lnot B$`, f: (A, B) => im(A, !B) },
+  { t: T`$A\Rightarrow B$`, f: (A, B) => im(A, B) },
+  { t: T`$\lnot A\Rightarrow B$`, f: (A, B) => im(!A, B) },
+  { t: T`$(A\lor B)\land\lnot(A\Rightarrow B)$`, f: (A, B) => (A || B) && !im(A, B) }], (A, B) => !(A && B),
+  '<p>$\\lnot(A\\land B)=\\lnot A\\lor\\lnot B$ (De Morgan). Und $X\\Rightarrow Y$ ist dasselbe wie $\\lnot X\\lor Y$. Mit $X=A$, $Y=\\lnot B$: $A\\Rightarrow\\lnot B=\\lnot A\\lor\\lnot B$.</p>'));
+real('1.1', 'HS2021 N A2 F1', () => logicMC('Welche der folgenden Aussagen ist <b>nicht</b> äquivalent zu $\\lnot(A\\Rightarrow B)$?', 'notEquivTo', [
+  { t: T`$\lnot(\lnot A\lor B)$`, f: (A, B) => !(!A || B) },
+  { t: T`$\lnot A\Rightarrow B$`, f: (A, B) => im(!A, B) },
+  { t: T`$A\land\lnot B$`, f: (A, B) => A && !B },
+  { t: T`$\lnot(\lnot A)\land\lnot B$`, f: (A, B) => !!A && !B }], (A, B) => !im(A, B),
+  '<p>$\\lnot(A\\Rightarrow B)=\\lnot(\\lnot A\\lor B)=A\\land\\lnot B$. Alle Varianten davon sind äquivalent. $\\lnot A\\Rightarrow B$ ist dagegen $A\\lor B$, und das ist z. B. bei $A=B=W$ wahr, während $\\lnot(A\\Rightarrow B)$ dort falsch ist.</p>'));
+real('1.1', 'HS2024 H A2 F1', () => logicMC('Seien $A$ und $B$ zwei Aussagen. Welche der folgenden zusammengesetzten Aussagen ist eine Tautologie?', 'taut', [
+  { t: T`$(\lnot A\lor\lnot B)\Leftrightarrow\lnot(A\lor B)$`, f: (A, B) => (!A || !B) === !(A || B) },
+  { t: T`$\lnot(\lnot A\land\lnot B)\land B$`, f: (A, B) => !(!A && !B) && B },
+  { t: T`$((A\Rightarrow B)\land\lnot B)\Rightarrow\lnot A$`, f: (A, B) => im(im(A, B) && !B, !A) },
+  { t: T`$(A\Rightarrow B)\Rightarrow\lnot B$`, f: (A, B) => im(im(A, B), !B) },
+  { t: T`$(B\Rightarrow A)\Rightarrow\lnot B$`, f: (A, B) => im(im(B, A), !B) }], null,
+  '<p>Das ist der <b>Modus tollens</b>: Wenn $A\\Rightarrow B$ gilt und $B$ falsch ist, muss auch $A$ falsch sein.</p>' + ttable([{ label: T`(A\Rightarrow B)\land\lnot B`, f: (A, B) => im(A, B) && !B }, { label: T`\ldots\Rightarrow\lnot A`, f: (A, B) => im(im(A, B) && !B, !A) }])));
+real('1.1', 'HS2024 N A2 F1', () => logicMC('Seien $A$ und $B$ zwei Aussagen. Welche der folgenden zusammengesetzten Aussagen ist eine Tautologie?', 'taut', [
+  { t: T`$(\lnot A\land B)\land\lnot B$`, f: (A, B) => (!A && B) && !B },
+  { t: T`$((A\Rightarrow\lnot B)\land B)\Rightarrow A$`, f: (A, B) => im(im(A, !B) && B, A) },
+  { t: T`$(\lnot B\land(A\Rightarrow B))\Rightarrow\lnot A$`, f: (A, B) => im(!B && im(A, B), !A) },
+  { t: T`$(A\Rightarrow B)\Rightarrow\lnot B$`, f: (A, B) => im(im(A, B), !B) },
+  { t: T`$(B\Rightarrow A)\Rightarrow(A\Rightarrow B)$`, f: (A, B) => im(im(B, A), im(A, B)) }], null,
+  '<p>Wieder der <b>Modus tollens</b>, nur anders aufgeschrieben: Aus $\\lnot B$ und $A\\Rightarrow B$ folgt $\\lnot A$. Ist die Voraussetzung falsch, ist die Implikation sowieso wahr.</p>'));
+real('1.1', 'HS2025 H A2 F1', () => logicMC('Seien $A$ und $B$ zwei Aussagen. Welche der folgenden zusammengesetzten Aussagen ist eine Tautologie?', 'taut', [
+  { t: T`$(A\lor B)\land(A\land B)$`, f: (A, B) => (A || B) && (A && B) },
+  { t: T`$(B\Rightarrow A)\Rightarrow A$`, f: (A, B) => im(im(B, A), A) },
+  { t: T`$\lnot(A\land B)\lor A$`, f: (A, B) => !(A && B) || A },
+  { t: T`$(A\land\lnot B)\lor(A\lor B)$`, f: (A, B) => (A && !B) || (A || B) },
+  { t: T`$(A\Rightarrow A)\Rightarrow A$`, f: (A, B) => im(im(A, A), A) }], null,
+  '<p>$\\lnot(A\\land B)\\lor A=\\lnot A\\lor\\lnot B\\lor A$. Darin steckt $\\lnot A\\lor A$, und das ist immer wahr.</p>'));
+real('1.1', 'HS2025 N A2 F1', () => logicMC('Seien $A$ und $B$ zwei Aussagen. Welche der folgenden zusammengesetzten Aussagen ist eine Tautologie?', 'taut', [
+  { t: T`$(A\Rightarrow B)\Rightarrow B$`, f: (A, B) => im(im(A, B), B) },
+  { t: T`$\lnot(A\lor B)\land\lnot A$`, f: (A, B) => !(A || B) && !A },
+  { t: T`$(A\Rightarrow B)\lor(B\Rightarrow A)$`, f: (A, B) => im(A, B) || im(B, A) },
+  { t: T`$(A\lor\lnot B)\Rightarrow(A\land B)$`, f: (A, B) => im(A || !B, A && B) },
+  { t: T`$(\lnot A\Rightarrow B)\land\lnot B$`, f: (A, B) => im(!A, B) && !B }], null,
+  '<p>$(A\\Rightarrow B)\\lor(B\\Rightarrow A)=\\lnot A\\lor B\\lor\\lnot B\\lor A$. Darin steckt $B\\lor\\lnot B$, also immer wahr.</p>'));
+real('1.1', 'HS2021 N A2 F2', () => MC('Welche Spalte der Wahrheitstabelle für $\\lnot A\\land(A\\Rightarrow B)$ ist korrekt? Die Zeilen sind $(A,B)=(W,W),\\ (W,F),\\ (F,W),\\ (F,F)$.',
+  'F, F, W, W', [
+    { t: 'W, F, F, F', why: 'Das ist die Spalte von $A\\land B$. Bei $A=W$ ist $\\lnot A$ falsch, darum ist die ganze Und-Verknüpfung in den ersten zwei Zeilen F.' },
+    { t: 'W, W, F, F', why: 'Das ist einfach die Spalte von $A$. Es geht aber um $\\lnot A\\land\\ldots$, also genau umgekehrt bei $A$.' },
+    { t: 'F, F, W, F', why: 'Die letzte Zeile ($A=B=F$) stimmt nicht: $\\lnot A=W$ und $A\\Rightarrow B=W$ (aus Falschem folgt alles), also W.' },
+    { t: 'F, W, F, W', why: 'Das ist die Spalte von $\\lnot B$. Entscheidend ist hier $\\lnot A$.' }],
+  '<p>Bei $A=W$ ist $\\lnot A=F$, also die ganze Aussage F. Bei $A=F$ ist $\\lnot A=W$ und $A\\Rightarrow B=W$ (falsche Voraussetzung), also W. Die Aussage ist einfach äquivalent zu $\\lnot A$.</p>' + ttable([{ label: T`\lnot A`, f: (A, B) => !A }, { label: T`A\Rightarrow B`, f: (A, B) => im(A, B) }, { label: T`\lnot A\land(A\Rightarrow B)`, f: (A, B) => !A && im(A, B) }])));
+// Kriminalfälle mit drei Personen: per Durchprobieren lösen
+function crimeMC(q, stm, opts, sol) {
+  const sols = [];
+  for (const A of [true, false]) for (const B of [true, false]) for (const C of [true, false]) if (stm.every((f) => f(A, B, C))) sols.push([A, B, C]);
+  if (sols.length !== 1) throw new Error('crime: ' + sols.length);
+  const [A, B, C] = sols[0]; const key = `${+A}${+B}${+C}`;
+  const r = opts.find((o) => o.k === key); if (!r) throw new Error('crime: keine Option');
+  return MC(q, r.t, opts.filter((o) => o !== r).map((o) => ({ t: o.t, why: o.why })), sol);
+}
+real('1.1', 'HS2025 H A2 F2', () => crimeMC('Drei Kriminelle $A$, $B$ und $C$ werden beschuldigt. Sie sagen aus:<br>• $A$: „$B$ hat es getan und $C$ ist unschuldig.“<br>• $B$: „Wenn $A$ schuldig ist, dann ist auch $C$ schuldig.“<br>• $C$: „Ich war es nicht. Einer der anderen oder vielleicht sogar beide waren es.“<br>Angenommen, niemand lügt. Was folgt?',
+  [(A, B, C) => B && !C, (A, B, C) => im(A, C), (A, B, C) => !C && (A || B)], [
+    { k: '010', t: '$B$ ist schuldig, die anderen beiden sind unschuldig.' },
+    { k: '111', t: 'Alle drei sind schuldig.', why: 'Widerspricht der Aussage von $A$: $C$ ist unschuldig.' },
+    { k: '110', t: '$A$ und $B$ sind schuldig, $C$ ist unschuldig.', why: 'Dann wäre $A$ schuldig, aber $C$ nicht. Das widerspricht der Aussage von $B$ ($A\\Rightarrow C$).' },
+    { k: '000', t: '$B$ und $C$ sind unschuldig.', why: 'Die Aussage von $A$ verlangt, dass $B$ schuldig ist.' },
+    { k: '100', t: '$A$ ist schuldig, die anderen beiden sind unschuldig.', why: 'Die Aussage von $A$ verlangt, dass $B$ schuldig ist, und aus $B$s Aussage folgt, dass $A$ unschuldig ist.' }],
+  '<p>Aus $A$s Aussage: $B$ schuldig, $C$ unschuldig. Aus $B$s Aussage $A\\Rightarrow C$ mit $C$ unschuldig folgt per Modus tollens: $A$ unschuldig. $C$s Aussage passt dazu ($C$ unschuldig, $B$ schuldig).</p>'));
+real('1.1', 'HS2025 N A2 F2', () => crimeMC('Drei Verdächtige $A$, $B$ und $C$ sagen aus:<br>• $A$: „Wenn $B$ es getan hat, hat $C$ es getan.“<br>• $B$: „Wenn $A$ es getan hat, habe ich es getan.“<br>• $C$: „Ich habe es nicht getan.“<br>Angenommen, alle drei Aussagen sind richtig. Was folgt?',
+  [(A, B, C) => im(B, C), (A, B, C) => im(A, B), (A, B, C) => !C], [
+    { k: '010', t: '$B$ ist schuldig, die anderen beiden sind unschuldig.', why: 'Wenn $B$ schuldig wäre, müsste nach $A$s Aussage auch $C$ schuldig sein. $C$ ist aber unschuldig.' },
+    { k: '111', t: 'Alle sind schuldig.', why: 'Widerspricht $C$s Aussage.' },
+    { k: '110', t: '$A$ und $B$ sind schuldig, $C$ ist unschuldig.', why: 'Aus $B$ schuldig folgt nach $A$s Aussage, dass $C$ schuldig ist. Widerspruch.' },
+    { k: '000', t: 'Alle sind unschuldig.' },
+    { k: '100', t: '$A$ ist schuldig, die anderen beiden sind unschuldig.', why: 'Nach $B$s Aussage müsste dann auch $B$ schuldig sein.' }],
+  '<p>$C$ ist unschuldig. Aus $B\\Rightarrow C$ (Aussage von $A$) folgt per Modus tollens: $B$ unschuldig. Aus $A\\Rightarrow B$ (Aussage von $B$) folgt genauso: $A$ unschuldig.</p>'));
+
+// ---------- Serie 1: Folgen, Grenzwerte, Reihen ----------
+function assert(c, m) { if (!c) throw new Error('Prüfung fehlgeschlagen: ' + m); }
+const near = (a, b, t = 1e-3) => Math.abs(a - b) <= t * Math.max(1, Math.abs(b));
+const big = (f) => f(2e6);
+
+real('1.2', 'HS2021 H A2 F1', () => {
+  assert(near(big((n) => (n + 2) * (n * n + 3 * n - 1) / (5 * n ** 3 + 4)), 0.2), 'f');
+  return MC('Welche der folgenden Folgen konvergiert <b>nicht</b> gegen 0?', T`$f_n=\dfrac{(n+2)(n^2+3n-1)}{5n^3+4}$`, [
+    { t: T`$a_n=\dfrac{\sin(n)-\cos(n)}{n}$`, why: 'Der Zähler bleibt zwischen $-2$ und $2$, der Nenner wächst. Also $a_n\\to0$.' },
+    { t: T`$b_n=\sqrt{n^2+1}-n$`, why: 'Erweitern mit $\\sqrt{n^2+1}+n$: $b_n=\\frac{1}{\\sqrt{n^2+1}+n}\\to0$.' },
+    { t: T`$c_n=\dfrac{n}{n^2-3n+1}$`, why: 'Der Nenner hat den höheren Grad (2 gegen 1), also $c_n\\to0$.' },
+    { t: T`$d_n=\dfrac{n^2}{e^n}$`, why: '$e^n$ wächst schneller als jede Potenz von $n$, also $d_n\\to0$.' },
+    { t: T`$e_n=\dfrac{\ln(n)}{n}$`, why: '$\\ln(n)$ wächst langsamer als $n$, also $e_n\\to0$.' }],
+    '<p>Zähler und Nenner von $f_n$ haben beide Grad 3. Teilen durch $n^3$: $f_n=\\frac{(1+2/n)(1+3/n-1/n^2)}{5+4/n^3}\\to\\frac15$. Alle anderen Folgen gehen gegen 0.</p>');
+});
+real('1.2', 'HS2022 H A2 F1', () => {
+  assert(near(big((n) => (n + 2) * (n * n + 3 * n - 1) / (n ** 3 + 4)), 1), 'e');
+  return MC('Welche der folgenden Folgen konvergiert gegen 1?', T`$e_n=\dfrac{(n+2)(n^2+3n-1)}{n^3+4}$`, [
+    { t: T`$a_n=\dfrac{\sin(n)-\cos(n)}{n}$`, why: 'Beschränkter Zähler, wachsender Nenner: $a_n\\to0$.' },
+    { t: T`$b_n=\dfrac{n^2}{2n^2-3n+1}$`, why: 'Gleicher Grad, Verhältnis der höchsten Koeffizienten: $b_n\\to\\frac12$, nicht 1.' },
+    { t: T`$c_n=\sqrt{n^2+1}-n$`, why: '$c_n=\\frac{1}{\\sqrt{n^2+1}+n}\\to0$.' },
+    { t: T`$d_n=\dfrac{n^2}{e^n}$`, why: '$e^n$ gewinnt gegen $n^2$: $d_n\\to0$.' },
+    { t: T`$f_n=\dfrac{\ln(n)}{n}$`, why: '$\\ln(n)$ wächst langsamer als $n$: $f_n\\to0$.' }],
+    '<p>Zähler $(n+2)(n^2+3n-1)=n^3+5n^2+5n-2$ und Nenner $n^3+4$ haben Grad 3 mit Leitkoeffizient 1. Also $e_n\\to\\frac11=1$.</p>');
+});
+real('1.2', 'HS2021 N A2 F3', () => MC('Sei $\\{a_k\\}$ eine Folge und $\\{s_n\\}$ mit $s_n=\\sum_{k=1}^n a_k$ die entsprechende Reihe. Welche Aussage ist korrekt?', 'Wenn $\\{s_n\\}$ konvergiert, dann konvergiert $\\{a_k\\}$ gegen 0.', [
+  { t: '$\\{s_n\\}$ konvergiert genau dann, wenn $\\{a_k\\}$ gegen 0 konvergiert.', why: 'Die Rückrichtung ist falsch: $a_k=\\frac1k\\to0$, aber die harmonische Reihe divergiert.' },
+  { t: 'Wenn $\\{a_k\\}$ gegen 0 konvergiert, dann konvergiert $\\{s_n\\}$.', why: 'Gegenbeispiel: $a_k=\\frac1k\\to0$, die Reihe $\\sum\\frac1k$ divergiert trotzdem.' },
+  { t: '$\\{s_n\\}$ konvergiert genau dann, wenn $\\{a_k\\}$ konvergiert.', why: '$a_k=1$ konvergiert (gegen 1), aber $s_n=n$ divergiert.' },
+  { t: 'Wenn $\\{a_k\\}$ eine geometrische Folge ist, dann konvergiert $\\{s_n\\}$.', why: 'Nur wenn $|q|<1$. Bei $q=2$ divergiert die Reihe.' }],
+  '<p>Notwendige Bedingung: Konvergiert $s_n$ gegen $s$, dann ist $a_n=s_n-s_{n-1}\\to s-s=0$. Die Umkehrung gilt nicht (harmonische Reihe).</p>'));
+real('1.2', 'HS2023 N A2 F4', () => MC('Die Reihe $s_n=\\sum_{k=1}^n a_k$ konvergiert gegen 1. Es folgt, dass …', '$\\lim_{k\\to\\infty}a_k=0$.', [
+  { t: '$\\{a_k\\}$ eine divergierende Folge ist.', why: 'Im Gegenteil: Wenn die Reihe konvergiert, muss $a_k\\to0$ gelten.' },
+  { t: '$\\lim_{k\\to\\infty}a_k=0.01$.', why: 'Dann würde man immer wieder etwa 0.01 addieren, und $s_n$ würde gegen $\\infty$ gehen.' },
+  { t: '$\\lim_{k\\to\\infty}a_k=1$.', why: 'Verwechslung: 1 ist der Grenzwert der <i>Reihe</i>, nicht der Glieder.' },
+  { t: 'Man kann keine Aussage über den Grenzwert von $\\{a_k\\}$ treffen.', why: 'Doch: Konvergenz der Reihe erzwingt $a_k\\to0$.' }],
+  '<p>$a_k=s_k-s_{k-1}\\to1-1=0$.</p>'));
+real('1.2', 'HS2023 H A2 F3', () => MC('Die Folgen $\\{a_n\\}$ und $\\{b_n\\}$ sind beide streng monoton steigend. Sei $c_n=a_n-b_n$. Es folgt, dass …', 'Keine der obigen Aussagen ist korrekt.', [
+  { t: '$\\{c_n\\}$ konvergent ist.', why: 'Gegenbeispiel: $a_n=2n$, $b_n=n$ ergibt $c_n=n\\to\\infty$.' },
+  { t: '$\\{c_n\\}$ divergent ist.', why: 'Gegenbeispiel: $a_n=b_n=n$ ergibt $c_n=0$, konvergent.' },
+  { t: '$\\{c_n\\}$ streng monoton steigend ist.', why: 'Gegenbeispiel: $a_n=n$, $b_n=2n$ ergibt $c_n=-n$, fallend.' },
+  { t: '$\\{c_n\\}$ streng monoton fallend ist.', why: 'Gegenbeispiel: $a_n=2n$, $b_n=n$ ergibt $c_n=n$, steigend.' }],
+  '<p>Bei einer <i>Differenz</i> zweier steigender Folgen ist alles möglich. Für jede Aussage gibt es ein Gegenbeispiel (siehe Erklärungen). Bei einer <i>Summe</i> wäre $c_n$ dagegen sicher steigend.</p>'));
+real('1.2', 'HS2025 H A2 F3', () => MC('$\\{a_n\\}$ und $\\{b_n\\}$ sind zwei Folgen mit $\\lim_{n\\to\\infty}a_n\\cdot b_n=5$. Welche Aussage trifft zu?', 'Keine der genannten Aussagen ist korrekt.', [
+  { t: 'Beide Folgen sind konvergent.', why: 'Gegenbeispiel: $a_n=n$, $b_n=\\frac5n$. Das Produkt ist 5, aber $a_n$ divergiert.' },
+  { t: 'Beide Folgen sind beschränkt.', why: 'Mit $a_n=n$, $b_n=\\frac5n$ ist $a_n$ unbeschränkt.' },
+  { t: 'Beide Folgen sind monoton.', why: 'Gegenbeispiel: $a_n=(-1)^n$, $b_n=5(-1)^n$. Das Produkt ist immer 5, aber keine ist monoton.' },
+  { t: 'Beide Folgen sind divergent.', why: '$a_n=b_n=\\sqrt5$ sind konvergent und haben Produkt 5.' }],
+  '<p>Aus dem Grenzwert eines Produkts kann man nichts über die einzelnen Faktoren schliessen. Für jede Aussage gibt es ein Gegenbeispiel.</p>'));
+real('1.2', 'HS2025 N A2 F3', () => MC('$\\{a_n\\}$ und $\\{b_n\\}$ sind zwei Folgen mit $\\lim_{n\\to\\infty}(a_n+b_n)=3$. Welche Aussage trifft zu?', 'Wenn $\\{a_n\\}$ konvergent ist, dann ist auch $\\{b_n\\}$ konvergent.', [
+  { t: 'Beide Folgen sind konvergent.', why: 'Gegenbeispiel: $a_n=n$, $b_n=3-n$. Die Summe ist 3, beide divergieren.' },
+  { t: 'Beide Folgen sind beschränkt.', why: 'Mit $a_n=n$, $b_n=3-n$ sind beide unbeschränkt.' },
+  { t: 'Beide Folgen sind monoton.', why: 'Gegenbeispiel: $a_n=(-1)^n$, $b_n=3-(-1)^n$. Keine ist monoton.' },
+  { t: 'Beide Folgen sind divergent.', why: '$a_n=1$, $b_n=2$ sind konvergent mit Summe 3.' }],
+  '<p>$b_n=(a_n+b_n)-a_n$. Wenn $a_n\\to a$ konvergiert, dann gilt $b_n\\to3-a$ (Differenz zweier konvergenter Folgen).</p>'));
+real('1.3', 'HS2024 H A2 F2', () => MC('Sei $s_n=\\sum_{k=0}^n\\frac{(3a)^k}{k!}$ mit einer beliebigen Zahl $a\\in\\mathbb R$. Welche Folge hat denselben Grenzwert wie $\\{s_n\\}$?', T`$e_n=\left(1+\frac{a}{n}\right)^{3n}$`, [
+  { t: T`$a_n=\left(1+\frac{a}{n}\right)^{n/3}$`, why: '$\\left(1+\\frac an\\right)^{n/3}\\to e^{a/3}$, nicht $e^{3a}$.' },
+  { t: T`$b_n=\left(1+\frac{3a}{n}\right)^{3n}$`, why: '$\\left[\\left(1+\\frac{3a}{n}\\right)^n\\right]^3\\to(e^{3a})^3=e^{9a}$.' },
+  { t: T`$c_n=\left(1+\frac{n}{3}\right)^{n}$`, why: 'Die Basis wächst über alle Grenzen, also $c_n\\to\\infty$.' },
+  { t: T`$d_n=\left(1+\frac{a}{n}\right)^{3/n}$`, why: 'Basis $\\to1$ und Exponent $\\to0$, also $d_n\\to1$.' }],
+  '<p>Die Exponentialreihe: $\\sum_{k=0}^\\infty\\frac{x^k}{k!}=e^x$. Mit $x=3a$ ist der Grenzwert $e^{3a}$. Und $\\left(1+\\frac an\\right)^{3n}=\\left[\\left(1+\\frac an\\right)^n\\right]^3\\to(e^a)^3=e^{3a}$.</p>'));
+real('1.4', 'HS2024 H A2 F1', () => {
+  const ans = 1500 * (1 - 0.9 ** 10) / 0.1; let c = 0; for (let t = 1; t <= 10; t++) c += 1500 * 0.9 ** (t - 1); assert(near(ans, c), 'sum');
+  return NUM('Von Vorlesung $t$ zu $t+1$ sinkt die Zahl der Studierenden um 10 %. In der ersten Vorlesung waren es 1\'500. Wie viele Teilnahmen gibt es kumuliert von $t=1$ bis $t=10$? (auf eine ganze Zahl gerundet)', ans,
+    '<p>Geometrische Folge mit $a_1=1500$ und $q=0.9$. Summe von 10 Gliedern:</p>$$s_{10}=1500\\cdot\\frac{1-0.9^{10}}{1-0.9}=15000\\cdot(1-0.3487)\\approx9\'770.$$',
+    { abs: 1.01, rel: 0, show: "9'770", mist: [{ v: 1500 * 0.9 ** 9, why: 'Das ist nur die Zahl in der 10. Vorlesung. Gefragt ist die Summe aller Vorlesungen.' }, { v: 1500 * (1 - 0.9 ** 11) / 0.1, why: 'Ein Glied zu viel: Von $t=1$ bis $t=10$ sind es 10 Glieder, also $0.9^{10}$.' }, { v: 1500 * (1 - 0.1 ** 10) / 0.9, why: '„Sinkt um 10 %“ heisst $q=0.9$, nicht $q=0.1$.' }], check: () => c });
+});
+real('1.4', 'HS2019 H A2 F3', () => {
+  const n = Math.ceil(Math.log2(4e11 / 0.5)); assert(n === 40, 'falten ' + n);
+  return MC('Ein Blatt Papier ist 0.5 mm dick. Man faltet es in der Hälfte (neue Dicke 1 mm) und faltet so lange weiter, bis die Dicke 400\'000 km erreicht (ungefähr die Distanz Erde–Mond). Wie oft muss man falten?', 'Ungefähr 40 Mal.', [
+    { t: 'Ungefähr 20 Mal.', why: '$0.5\\cdot2^{20}$ mm sind erst etwa 524 m.' },
+    { t: 'Ungefähr 30 Mal.', why: '$0.5\\cdot2^{30}$ mm sind etwa 537 km, noch weit weg vom Mond.' },
+    { t: 'Ungefähr 50 Mal.', why: 'Zu viel: $0.5\\cdot2^{50}$ mm sind etwa 563 Millionen km.' }],
+    '<p>Nach $n$ Faltungen ist die Dicke $0.5\\cdot2^n$ mm. 400\'000 km sind $4\\cdot10^{11}$ mm. Also $2^n\\ge8\\cdot10^{11}$, $n\\ge\\log_2(8\\cdot10^{11})=\\frac{\\ln(8\\cdot10^{11})}{\\ln2}\\approx39.5$. Also etwa 40 Mal.</p>');
+});
+real('1.4', 'HS2022 H A2 F3', () => MC('$\\{a_k\\}$ und $\\{b_k\\}$ sind geometrische Folgen mit $a_1=1$, $a_2=1.01$ und $b_1=3$, $b_2=-2$. Welche Aussage ist korrekt?', 'Nur $\\{b_k\\}$ konvergiert.', [
+  { t: 'Beide konvergieren.', why: '$\\{a_k\\}$ hat $q=1.01>1$ und wächst über alle Grenzen.' },
+  { t: 'Nur $\\{a_k\\}$ konvergiert.', why: 'Umgekehrt: $q_a=1.01$ (divergent), $q_b=-\\frac23$ mit $|q_b|<1$ (konvergent gegen 0).' },
+  { t: 'Keine der beiden konvergiert.', why: '$\\{b_k\\}$ hat $|q|=\\frac23<1$ und geht gegen 0.' }],
+  '<p>Quotienten: $q_a=\\frac{1.01}{1}=1.01$ und $q_b=\\frac{-2}{3}$. Eine geometrische <i>Folge</i> $a_1q^{k-1}$ konvergiert bei $|q|<1$ (gegen 0). Also konvergiert nur $\\{b_k\\}$.</p>'));
+real('1.4', 'HS2022 H A2 F4', () => {
+  const r = (n) => ((1.1 ** n - 1) / 0.1) / (3 * ((31 / 30) ** n - 1) / (1 / 30)); assert(r(400) > 1e5, 'inf');
+  return MC('$\\{a_k\\}$ und $\\{b_k\\}$ sind geometrische Folgen mit $a_1=1$, $a_2=1.1$ und $b_1=3$, $b_2=3.1$. $s^a_n$ und $s^b_n$ sind die zugehörigen Reihen. Welche Aussage ist korrekt?', T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=\infty$`, [
+    { t: T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=3$`, why: 'Hier zählt nicht das Verhältnis der Startwerte, sondern der Quotienten $q$. Der grössere Quotient gewinnt.' },
+    { t: T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=\frac13$`, why: 'Das ist $\\frac{a_1}{b_1}$. Entscheidend ist aber, dass $q_a=1.1>q_b\\approx1.033$.' },
+    { t: T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=0$`, why: 'Das wäre so, wenn $q_b>q_a$. Hier ist es umgekehrt.' }],
+    '<p>$q_a=1.1$, $q_b=\\frac{3.1}{3}\\approx1.033$. Beide Reihen wachsen wie $q^n$: $s^a_n=\\frac{1.1^n-1}{0.1}$, $s^b_n=90\\left(\\left(\\frac{31}{30}\\right)^n-1\\right)$. Der Quotient verhält sich wie $\\left(\\frac{1.1}{31/30}\\right)^n\\to\\infty$.</p>');
+});
+real('1.4', 'HS2022 N A2 F4', () => MC('$\\{a_k\\}$ ist geometrisch mit $a_1=2$, $a_2=\\frac32$, und $\\{b_k\\}$ ist arithmetisch mit $b_1=2$, $b_2=4$. $s^a_n$, $s^b_n$ sind die zugehörigen Reihen. Welche Aussage ist korrekt?', T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=0$`, [
+  { t: T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=8$`, why: '8 ist nur der Grenzwert von $s^a_n$. Der Nenner $s^b_n$ geht aber gegen $\\infty$.' },
+  { t: T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=\frac18$`, why: 'Der Zähler geht gegen 8, der Nenner gegen $\\infty$. Das ergibt 0.' },
+  { t: T`$\lim_{n\to\infty}\frac{s^a_n}{s^b_n}=\infty$`, why: 'Umgekehrt: Der Zähler bleibt endlich (8), der Nenner wächst.' }],
+  '<p>$q=\\frac34$: $s^a_n\\to\\frac{2}{1-3/4}=8$. Die arithmetische Folge $2,4,6,\\dots$ hat $s^b_n=2+4+\\dots+2n=n(n+1)\\to\\infty$. Also geht der Quotient gegen $\\frac{8}{\\infty}=0$.</p>'));
+real('1.4', 'HS2023 H A2 F4', () => {
+  const sa = (n) => 2 * (1.05 ** n - 1) / 0.05, sb = (n) => 2.5 * (1 - 0.96 ** n) / 0.04; assert(sa(40) > sb(40) && sa(1) < sb(1), 'cross');
+  return MC('$\\{a_k\\}$, $\\{b_k\\}$ sind geometrische Folgen mit $a_1=2$, $a_2=2.1$ und $b_1=2.5$, $b_2=2.4$. Welche Aussage über die Reihen $s^a_n$, $s^b_n$ ist <b>nicht</b> korrekt?', '$s^a_n<s^b_n$ für alle $n\\in\\mathbb N$.', [
+    { t: 'Beide Reihen sind streng monoton steigend.', why: 'Stimmt: Alle Glieder sind positiv, also wächst jede Teilsumme.' },
+    { t: '$s^a_n$ ist divergent und $s^b_n$ ist konvergent.', why: 'Stimmt: $q_a=1.05>1$, $q_b=0.96<1$.' },
+    { t: 'Es gibt ein $n^\\star$, sodass $s^a_n>s^b_n$ für alle $n\\ge n^\\star$.', why: 'Stimmt: $s^a_n\\to\\infty$, $s^b_n\\to62.5$. Irgendwann überholt $s^a_n$.' },
+    { t: '$s^a_n\\ge2$ und $s^b_n\\ge2$ für alle $n$.', why: 'Stimmt: Schon das erste Glied ist 2 bzw. 2.5, und es kommen nur positive Glieder dazu.' }],
+    '<p>$s^a_n\\to\\infty$ (weil $q=1.05$), aber $s^b_n\\to\\frac{2.5}{1-0.96}=62.5$. Darum ist $s^a_n$ irgendwann grösser. Die Aussage „$s^a_n<s^b_n$ für alle $n$“ ist falsch.</p>');
+});
+real('1.4', 'HS2025 N A2 F4', () => MC('$a_n=a_1q_a^{n-1}$ mit $q_a\\in(0,1)$, $a_1>0$, und $b_{n+1}=b_n\\cdot q_b$ mit $b_1>0$, $q_b>1$. Sei $c_n=a_n\\cdot b_n$. Die Reihe $s_n=\\sum_{k=1}^n c_k$ konvergiert …', 'für $q_a\\cdot q_b<1$.', [
+  { t: 'immer.', why: 'Nein: Bei $q_a=0.9$, $q_b=2$ ist $q_aq_b=1.8>1$, die Glieder wachsen.' },
+  { t: 'für $a_1>1$.', why: 'Der Startwert ändert nichts an der Konvergenz. Es zählt nur der Quotient.' },
+  { t: 'für $a_1=b_1$.', why: 'Startwerte sind egal. Entscheidend ist der Quotient $q_aq_b$.' },
+  { t: 'für $q_a>\\frac12$ und $q_b>1$.', why: 'Zum Beispiel $q_a=0.9$, $q_b=2$ erfüllt das, aber $q_aq_b>1$, die Reihe divergiert.' },
+  { t: 'nie.', why: 'Doch: Bei $q_aq_b<1$ ist es eine konvergente geometrische Reihe.' }],
+  '<p>$c_n=a_1b_1(q_aq_b)^{n-1}$ ist wieder geometrisch mit Quotient $q=q_aq_b>0$. Die Reihe konvergiert genau dann, wenn $q<1$.</p>'));
+real('1.4', 'HS2025 H A2 F4', () => MC('$a_n=a_1q_a^{n-1}$ mit $q_a\\in(0,1]$, $a_1>0$, und $b_{n+1}=b_n\\cdot q_b$ mit $b_1>0$, $q_b>1$. Für $c_n=2^n\\cdot\\frac{a_n}{b_n}$ konvergiert die Reihe $s_n=\\sum_{k=1}^n c_k$ …', T`für $\frac{q_a}{q_b}<\frac12$.`, [
+  { t: 'immer.', why: 'Nein: Bei $q_a=1$, $q_b=1.5$ ist der Quotient $\\frac{2}{1.5}>1$.' },
+  { t: 'für $a_1>1$.', why: 'Startwerte ändern die Konvergenz nicht.' },
+  { t: 'für $a_1=b_1$.', why: 'Startwerte ändern die Konvergenz nicht.' },
+  { t: T`für $\frac{q_a}{q_b}\ge\frac12$.`, why: 'Dann ist der Quotient $2\\frac{q_a}{q_b}\\ge1$, und die Reihe divergiert.' }],
+  '<p>$c_n=2^n\\frac{a_1q_a^{n-1}}{b_1q_b^{n-1}}=\\frac{2a_1}{b_1}\\left(\\frac{2q_a}{q_b}\\right)^{n-1}$. Geometrisch mit Quotient $q=\\frac{2q_a}{q_b}$. Konvergent genau dann, wenn $q<1$, also $\\frac{q_a}{q_b}<\\frac12$.</p>'));
+real('1.4', 'HS2021 H A2 F3', () => {
+  const sa = (n) => (1.05 ** n - 1) / 0.05, sb = (n) => 2 * (1 - 0.95 ** n) / 0.05; let ch = 0; for (let n = 1; n < 300; n++) if ((sb(n) >= sa(n)) !== (sb(n + 1) >= sa(n + 1))) ch++; assert(ch === 1 && sb(1) > sa(1), 'einmal');
+  return MC('$\\{a_k\\}$, $\\{b_k\\}$ sind geometrische Folgen mit $a_1=1$, $a_2=1.05$ und $b_1=2$, $b_2=1.9$. Welche Aussage über die Reihen $s^a_n$, $s^b_n$ ist korrekt?', 'Es gibt genau ein $n^\\star$, sodass $s^b_n\\ge s^a_n$ für alle $n\\le n^\\star$ und $s^b_n<s^a_n$ für alle $n>n^\\star$.', [
+    { t: 'Es gibt genau ein $n^\\star$ mit $s^b_{n^\\star}=s^a_{n^\\star}$.', why: 'Die Teilsummen springen von Glied zu Glied. Dass sie für ein $n$ <i>genau</i> gleich sind, ist hier nicht der Fall.' },
+    { t: 'Es gibt genau ein $n^\\star$, sodass $s^b_n\\ge s^a_n$ für $n\\ge n^\\star$ und $s^b_n<s^a_n$ für $n<n^\\star$.', why: 'Richtung vertauscht: Am Anfang ist $s^b$ grösser ($s^b_1=2>1$), am Schluss $s^a$ (divergiert).' },
+    { t: '$s^b_n<s^a_n$ für alle $n$.', why: 'Bei $n=1$: $s^b_1=2>s^a_1=1$.' },
+    { t: '$s^b_n>s^a_n$ für alle $n$.', why: '$s^a_n\\to\\infty$, $s^b_n\\to40$. Irgendwann ist $s^a_n$ grösser.' }],
+    '<p>$q_a=1.05$: $s^a_n=\\frac{1.05^n-1}{0.05}$ wächst unbeschränkt. $q_b=0.95$: $s^b_n=40(1-0.95^n)$ steigt gegen 40. Am Anfang ist $s^b$ grösser, dann überholt $s^a$ einmal und bleibt vorne.</p>');
+});
+
+// ---------- Serie 2: Finanzmathematik ----------
+const pvA = (c, i, n) => c * (1 - (1 + i) ** -n) / i; // nachschüssige Rente, Barwert
+const irr = (cf) => { let lo = -0.99, hi = 10; const f = (r) => cf.reduce((s, c, t) => s + c / (1 + r) ** t, 0); for (let k = 0; k < 200; k++) { const m = (lo + hi) / 2; (f(lo) * f(m) <= 0) ? (hi = m) : (lo = m); } return (lo + hi) / 2; };
+const cfs = (c0, c, n, last) => [c0, ...Array.from({ length: n }, (_, k) => c + (k === n - 1 ? last : 0))];
+const IRR_WHY_DEP = 'Der interne Zinssatz hängt nur von den Zahlungen des Projekts ab, nicht vom Bankzins. Er ist der Zins, bei dem der Nettobarwert 0 ist.';
+
+// ----- 2.1 Barwert & Nettobarwert -----
+real('2.1', 'HS2023 N A2 F1', () => {
+  const npv = -10000 + pvA(800, 0.06, 30) - 500 * (1.06 ** -9 + 1.06 ** -19 + 1.06 ** -29);
+  assert(Math.abs(npv - 458.4) < 0.1, 'solar ' + npv);
+  return NUM('Solarpanels kosten 10\'000 CHF und liefern 30 Jahre lang Energie im Wert von 800 CHF pro Jahr (am Ende jedes Jahres). Zu Beginn jedes 10. Jahres (also zu Beginn von Jahr 10, 20 und 30) ist eine Inspektion für 500 CHF nötig. Der Zinssatz ist 6 % p. a. Wie gross ist der Nettobarwert? (CHF, 2 Dezimalstellen)', npv,
+    '<p>Erträge als nachschüssige Rente: $800\\cdot\\frac{1-1.06^{-30}}{0.06}\\approx11\'011.86$. Die Inspektionen sind zu Beginn von Jahr 10, 20, 30, also zu den Zeitpunkten $t=9,19,29$: $500\\,(1.06^{-9}+1.06^{-19}+1.06^{-29})\\approx553.46$.</p>$$\\text{NBW}=-10\'000+11\'011.86-553.46\\approx458.40\\text{ CHF}$$',
+    { unit: 'CHF', dg: 2, abs: 0.6, rel: 0, show: '458.40 CHF', mist: [
+      { v: -10000 + pvA(800, 0.06, 30) - 500 * (1.06 ** -10 + 1.06 ** -20 + 1.06 ** -30), why: 'Die Inspektion ist zu <i>Beginn</i> des 10. Jahres, also bei $t=9$ (nicht $t=10$). Beginn von Jahr $n$ = Ende von Jahr $n-1$.' },
+      { v: -10000 + pvA(800, 0.06, 30), why: 'Die Inspektionskosten fehlen.' }], check: () => npv });
+});
+real('2.1', 'HS2024 H A2 F2', () => MC('Projekt I: heute 220\'000 CHF investieren, in zwei Jahren 340\'000 CHF erhalten. Projekt II: heute 180\'000 CHF investieren, in zwei Jahren 300\'000 CHF erhalten. Für welche jährlichen Zinssätze $i>-1$ sollte man Projekt I bevorzugen?', 'Für alle $-1<i<0$.', [
+  { t: 'Für alle $i>1\\,\\%$.', why: 'Bei positivem Zins ist die heutige Mehrinvestition von 40\'000 mehr wert als die späteren 40\'000 Mehrertrag. Dann ist II besser.' },
+  { t: 'Für $i=1\\,\\%$.', why: 'Bei $i=1\\,\\%$ ist $\\frac{40\'000}{1.01^2}<40\'000$, also ist II besser.' },
+  { t: 'Für alle $0<i<1\\,\\%$.', why: 'Jeder positive Zins macht die späteren 40\'000 weniger wert als die heutigen 40\'000.' },
+  { t: 'Für $i=0$.', why: 'Bei $i=0$ sind beide gleich gut ($\\text{NBW}_I-\\text{NBW}_{II}=0$). Bevorzugen heisst strikt besser.' }],
+  '<p>$\\text{NBW}_I-\\text{NBW}_{II}=(-220\'000+180\'000)+\\frac{340\'000-300\'000}{(1+i)^2}=-40\'000+\\frac{40\'000}{(1+i)^2}$. Das ist positiv genau dann, wenn $(1+i)^2<1$, also $-1<i<0$ (negativer Zins).</p>'));
+real('2.1', 'HS2023 N A2 F5', () => {
+  const r = irr([-1000, 30, 1070]); assert(r < 0.05 && r > 0.04, 'irr ' + r);
+  return MC('Ein Projekt kostet heute 1\'000 CHF und zahlt 30 CHF am Ende des ersten Jahres sowie 1\'070 CHF am Ende des zweiten Jahres. Für den internen Zinssatz $r$ gilt:', '$r<5\\,\\%$', [
+    { t: '$r=5\\,\\%$', why: `Bei 5 % ist der NBW $-1000+\\frac{30}{1.05}+\\frac{1070}{1.05^2}\\approx-0.91<0$, also nicht 0.` },
+    { t: '$r>5\\,\\%$', why: 'Schon bei 5 % ist der NBW negativ. Bei höherem Zins wird er noch kleiner.' },
+    { t: '$r$ hängt vom Bankzins $i$ ab.', why: IRR_WHY_DEP }],
+    `<p>NBW bei 5 %: $-1000+\\frac{30}{1.05}+\\frac{1070}{1.05^2}=-1000+28.57+970.52\\approx-0.91<0$. Der NBW fällt mit dem Zins. Er ist also schon bei einem Zins unter 5 % gleich 0: $r\\approx${nt(100 * r, 2)}\\,\\%$.</p>`);
+});
+real('2.1', 'HS2025 N A2 F1', () => MC('Ein Projekt kostet heute 15\'000 CHF. Es zahlt 10 Jahre lang am Ende jedes Jahres 1\'000 CHF und zusätzlich 5\'000 CHF am Ende des zehnten Jahres. Für den internen Zinssatz $r$ gilt:', '$r=0\\,\\%$', [
+  { t: '$r>0\\,\\%$', why: 'Bei $r=0$ ist der NBW schon genau 0. Bei positivem Zins würde er negativ.' },
+  { t: '$r<0\\,\\%$', why: 'Bei $r=0$ ist der NBW genau 0, also ist $r=0$ der interne Zinssatz.' },
+  { t: 'Lässt sich ohne den Marktzins nicht bestimmen.', why: IRR_WHY_DEP }],
+  '<p>Ohne Abzinsung ($r=0$): $-15\'000+10\\cdot1\'000+5\'000=0$. Der NBW ist also bei $r=0$ genau 0.</p>'));
+real('2.1', 'HS2021 H A2 F5', () => {
+  assert(Math.abs(irr(cfs(-2000, 50, 10, 2000)) - 0.025) < 1e-6, 'irr');
+  return MC('Ein Projekt kostet 2\'000 CHF. Es bringt 10 Jahre lang am Ende jedes Jahres 50 CHF und zusätzlich am Ende des zehnten Jahres die 2\'000 CHF zurück. Der interne Zinssatz ist …', 'gleich 2.5 %.', [
+    { t: 'echt grösser als 2.5 %.', why: 'Bei 2.5 % ist der NBW schon genau 0.' },
+    { t: 'echt kleiner als 2.5 %.', why: 'Bei 2.5 % ist der NBW genau 0, das ist also der interne Zins.' },
+    { t: 'abhängig vom Bankzins.', why: IRR_WHY_DEP }],
+    '<p>Das Projekt funktioniert wie ein Sparkonto: 2\'000 CHF bringen jedes Jahr 50 CHF Zins, und am Schluss kommt das Kapital zurück. $\\frac{50}{2000}=2.5\\,\\%$. Bei 2.5 % ist der NBW genau 0.</p>');
+});
+real('2.1', 'HS2022 H A2 F5', () => {
+  assert(irr(cfs(-10000, 500, 10, 12000)) > 0.05, 'irr');
+  return MC('Ein Projekt kostet 10\'000 CHF. Es bringt 10 Jahre lang am Ende jedes Jahres 500 CHF und zusätzlich 12\'000 CHF am Ende des zehnten Jahres. Der interne Zinssatz ist …', 'echt grösser als 5 %.', [
+    { t: 'gleich 5 %.', why: 'Bei 5 % wäre der NBW nur 0, wenn am Ende genau 10\'000 zurückkämen. Es sind aber 12\'000.' },
+    { t: 'echt kleiner als 5 %.', why: 'Bei 5 % ist der NBW schon positiv ($2\'000\\cdot1.05^{-10}>0$). Der NBW wird erst bei höherem Zins 0.' },
+    { t: 'ohne den Marktzins nicht bestimmbar.', why: IRR_WHY_DEP }],
+    '<p>Bei 5 % wären 500 CHF genau der Zins auf 10\'000 CHF. Mit Rückzahlung 10\'000 wäre der NBW 0. Es kommen aber 2\'000 mehr zurück: NBW bei 5 % $=2\'000\\cdot1.05^{-10}>0$. Weil der NBW mit dem Zins fällt, liegt der interne Zins über 5 %.</p>');
+});
+real('2.1', 'HS2024 N A2 F2', () => {
+  assert(Math.abs(irr([-500, 250, 750]) - 0.5) < 1e-6, 'irr');
+  return MC('Ein Projekt kostet heute 500 CHF und bringt 250 CHF am Ende von Jahr 1 und 750 CHF am Ende von Jahr 2. Ab welchem Zinssatz $i$ ist das Projekt nicht mehr strikt profitabel?', '$i=0.5$', [
+    { t: '$i=0$', why: 'Bei $i=0$ ist der NBW $-500+250+750=500>0$, also noch profitabel.' },
+    { t: '$i=0.73$', why: 'Schon bei $i=0.5$ ist der NBW 0.' },
+    { t: '$i=0.87$', why: 'Schon bei $i=0.5$ ist der NBW 0.' },
+    { t: 'Zu wenig Informationen.', why: 'Doch: Man setzt den NBW gleich 0 und löst nach $i$ auf.' }],
+    '<p>Setze $x=\\frac1{1+i}$: $-500+250x+750x^2=0\\iff3x^2+x-2=0\\iff x=\\frac{-1+5}{6}=\\frac23$. Also $1+i=1.5$, $i=0.5$. Ab 50 % ist der NBW nicht mehr positiv.</p>');
+});
+real('2.1', 'HS2025 H A2 F1', () => {
+  const v = -20000 / 1.03 + Array.from({ length: 15 }, (_, k) => 2000 / 1.03 ** (k + 2)).reduce((a, b) => a + b, 0);
+  assert(Math.round(v) === 3763, 'wert ' + v);
+  return NUM('Es ist Anfang 2025. Ein Bankier schlägt vor: Sie zahlen Anfang 2026 einmal 20\'000 CHF und erhalten danach zu Beginn jedes der nächsten 15 Jahre (Anfang 2027 bis Anfang 2041) 2\'000 CHF. Der Zins ist 3 % p. a. Wie viel ist das Projekt Anfang 2025 wert? (auf CHF gerundet)', v,
+    '<p>Zeitpunkt 0 = Anfang 2025. Die Zahlung von 20\'000 ist bei $t=1$, die Erträge bei $t=2,\\dots,16$.</p>$$-\\frac{20\'000}{1.03}+2\'000\\sum_{t=2}^{16}1.03^{-t}=-19\'417.48+23\'180.50\\approx3\'763\\text{ CHF}$$',
+    { unit: 'CHF', abs: 1.01, rel: 0, show: "3'763 CHF", mist: [{ v: -20000 / 1.03 + pvA(2000, 0.03, 15), why: 'Die Erträge beginnen erst Anfang 2027, also bei $t=2$, nicht bei $t=1$.' }, { v: -20000 + 2000 * 15, why: 'Ohne Abzinsung gerechnet. Alle Zahlungen müssen auf Anfang 2025 abgezinst werden.' }], check: () => v });
+});
+
+// ----- 2.2 Zinseszins -----
+real('2.2', 'HS2021 H A2 F4', () => MC('Bei stetiger Verzinsung mit jährlichem Zinssatz $i$ ist der effektive Jahreszins $i_{\\text{eff}}$:', '$i_{\\text{eff}}=e^i-1$', [
+  { t: '$i_{\\text{eff}}=e^i$', why: '$e^i$ ist der Wachstumsfaktor. Für den Zins muss man noch 1 abziehen.' },
+  { t: '$i_{\\text{eff}}=\\ln(1+i)$', why: 'Das ist die Umkehrung: Diese Formel gibt den stetigen Zins zu einem gegebenen Jahreszins.' },
+  { t: '$i_{\\text{eff}}=i$', why: 'Bei stetiger Verzinsung ist der effektive Zins grösser als $i$ (Zinseszins innerhalb des Jahres).' }],
+  '<p>Nach einem Jahr wird aus $K$ der Betrag $Ke^i$. Der effektive Jahreszins erfüllt $1+i_{\\text{eff}}=e^i$, also $i_{\\text{eff}}=e^i-1$.</p>'));
+real('2.2', 'HS2021 N A2 F4', () => MC('Bei halbjährlicher Verzinsung mit jährlichem Zinssatz $i$ gilt für den effektiven Jahreszins $i_{\\text{eff}}$:', '$i=2\\sqrt{1+i_{\\text{eff}}}-2$', [
+  { t: '$i=i_{\\text{eff}}$', why: 'Durch den Zinseszins innerhalb des Jahres ist $i_{\\text{eff}}>i$.' },
+  { t: '$i=\\frac{i_{\\text{eff}}}2$', why: 'Den Zins teilt man nicht einfach durch 2. Es gilt $1+i_{\\text{eff}}=(1+\\frac i2)^2$.' },
+  { t: '$i_{\\text{eff}}=(1+i)^2-1$', why: 'Pro Halbjahr gibt es nur den halben Zins: $(1+\\frac i2)^2$, nicht $(1+i)^2$.' }],
+  '<p>$1+i_{\\text{eff}}=\\left(1+\\frac i2\\right)^2\\iff\\sqrt{1+i_{\\text{eff}}}=1+\\frac i2\\iff i=2\\sqrt{1+i_{\\text{eff}}}-2$.</p>'));
+function bestRate(q, list, sol) { // list: [{t, m (0=stetig), i}]
+  const eff = list.map((o) => (o.m === 0 ? Math.exp(o.i) - 1 : (1 + o.i / o.m) ** o.m - 1));
+  const b = eff.indexOf(Math.max(...eff));
+  const tab = list.map((o, k) => `${o.t}: $${nt(100 * eff[k], 4)}\\,\\%$`).join('<br>');
+  return MC(q, list[b].t, list.filter((_, k) => k !== b).map((o, k2) => { const k = list.indexOf(o); return { t: o.t, why: `Effektiver Jahreszins nur $${nt(100 * eff[k], 4)}\\,\\%$, weniger als $${nt(100 * eff[b], 4)}\\,\\%$.` }; }), `<p>Vergleiche die effektiven Jahreszinsen $(1+\\frac im)^m-1$ bzw. $e^i-1$ (stetig):</p><p>${tab}</p>${sol || ''}`);
+}
+real('2.2', 'HS2022 H A2 F2', () => bestRate('Welche der folgenden Konditionen ist am besten (für einen Sparer)?', [
+  { t: '5 % mit jährlicher Verzinsung', m: 1, i: 0.05 }, { t: '4.95 % mit halbjährlicher Verzinsung', m: 2, i: 0.0495 }, { t: '4.9 % mit vierteljährlicher Verzinsung', m: 4, i: 0.049 }, { t: '4.85 % mit monatlicher Verzinsung', m: 12, i: 0.0485 }, { t: '4.8 % mit stetiger Verzinsung', m: 0, i: 0.048 }]));
+real('2.2', 'HS2022 N A2 F2', () => bestRate('Eine Investorin will 100\'000 CHF anlegen. Welches Angebot bringt die höchste Rendite?', [
+  { t: '3 % mit jährlicher Verzinsung', m: 1, i: 0.03 }, { t: '3.25 % mit halbjährlicher Verzinsung', m: 2, i: 0.0325 }, { t: '3.5 % mit vierteljährlicher Verzinsung', m: 4, i: 0.035 }, { t: '2.75 % mit monatlicher Verzinsung', m: 12, i: 0.0275 }, { t: '2.5 % mit stetiger Verzinsung', m: 0, i: 0.025 }]));
+real('2.2', 'HS2025 N A2 F2', () => bestRate('Ein Anleger will 100\'000 CHF ein Jahr lang anlegen. Welches Modell ist am lukrativsten?', [
+  { t: 'jährlich, $i=2\\,\\%$', m: 1, i: 0.02 }, { t: 'monatlich, $i=1.25\\,\\%$', m: 12, i: 0.0125 }, { t: 'halbjährlich, $i=1.5\\,\\%$', m: 2, i: 0.015 }, { t: 'stetig, $i=1.6\\,\\%$', m: 0, i: 0.016 }, { t: 'halbjährlich, $i=1.45\\,\\%$', m: 2, i: 0.0145 }, { t: 'vierteljährlich, $i=1.25\\,\\%$', m: 4, i: 0.0125 }],
+  '<p>Häufigeres Verzinsen bringt nur wenig. Ein deutlich höherer Nominalzins (hier 2 %) schlägt das klar.</p>'));
+real('2.2', 'HS2023 H A2 F5', () => {
+  assert(Math.exp(-0.005) > (1 - 0.005 / 4) ** 4 && (1 - 0.005 / 4) ** 4 > 0.995, 'neg');
+  return MC('Eine Bank verlangt auf dem Sparkonto einen negativen Jahreszins von $i=-0.5\\,\\%$. Welche Verzinsungsart bevorzugt der Kunde?', 'Stetige Verzinsung.', [
+    { t: 'Jährliche Verzinsung.', why: 'Jährlich bleibt Faktor $0.995$. Bei häufigerer Verzinsung schrumpft das Geld etwas weniger.' },
+    { t: 'Vierteljährliche Verzinsung.', why: 'Besser als jährlich ($0.99500\\,9$), aber stetig ist noch etwas besser ($0.99501\\,2$).' },
+    { t: 'Alle sind gleich gut.', why: 'Die Faktoren unterscheiden sich (wenn auch wenig): $0.995<0.995009<0.995012$.' },
+    { t: 'Zu wenig Informationen.', why: 'Man kann die Wachstumsfaktoren direkt vergleichen.' }],
+    '<p>Wachstumsfaktoren nach einem Jahr: jährlich $0.995$, vierteljährlich $(1-\\frac{0.005}{4})^4\\approx0.995009$, stetig $e^{-0.005}\\approx0.995012$. Bei negativem Zins verliert man mit stetiger Verzinsung am wenigsten. (Bei häufigerer Verzinsung wird der „Zins auf den Zins“ ebenfalls negativ, was den Verlust leicht dämpft.)</p>');
+});
+real('2.2', 'HS2025 H A2 F3', () => {
+  const A = 100 * Math.exp(0.5), B = 900 * (1 + 0.05 / 4) ** 40, d = B - A; assert(Math.round(d) === 1314, 'diff ' + d);
+  return NUM('Sie legen 10 Jahre lang zu $i=5\\,\\%$ an: 100 CHF bei Bank A (stetige Verzinsung) und 900 CHF bei Bank B (vierteljährliche Verzinsung). Wie gross ist die absolute Differenz der beiden Endbeträge nach 10 Jahren? (auf CHF gerundet)', d,
+    `<p>Bank A: $100\\,e^{0.05\\cdot10}=100\\,e^{0.5}\\approx164.87$. Bank B: $900\\left(1+\\frac{0.05}{4}\\right)^{40}\\approx${nt(B, 2)}$. Differenz $\\approx${nt(d, 2)}$, also 1\'314 CHF.</p>`,
+    { unit: 'CHF', abs: 1.01, rel: 0, show: "1'314 CHF", mist: [{ v: 900 * 1.05 ** 10 - A, why: 'Bank B verzinst vierteljährlich: $(1+\\frac{0.05}{4})^{4\\cdot10}$, nicht $1.05^{10}$.' }, { v: B - 100 * 1.05 ** 10, why: 'Bank A verzinst stetig: $100\\,e^{0.5}$, nicht $100\\cdot1.05^{10}$.' }], check: () => d });
+});
+
+// ----- 2.3 Renten -----
+real('2.3', 'HS2023 H A2 F1', () => {
+  const i = 4 ** (1 / 7) - 1; assert(Math.abs(pvA(2, i, 7) - 1.5 / i) < 1e-9 && Math.abs(i - 0.219) < 0.0005, 'i');
+  return MC('Rente (i) zahlt am Ende jedes Jahres 2 CHF während 7 Jahren. Rente (ii) zahlt am Ende jedes Jahres 1.5 CHF für immer. Bei welchem Zinssatz (2 Dezimalstellen) sind die Barwerte gleich?', '21.90 %', [
+    { t: '8.32 %', why: 'Bei 8.32 % ist die ewige Rente ($\\frac{1.5}{i}\\approx18$) viel mehr wert als die 7-jährige ($\\approx10.3$).' },
+    { t: '13.35 %', why: 'Setze ein: Die Barwerte sind dort noch nicht gleich. Löse $2(1-v^7)=1.5$ mit $v=\\frac1{1+i}$.' },
+    { t: '16.99 %', why: 'Setze ein: Die Barwerte sind dort noch nicht gleich. Löse $2(1-v^7)=1.5$.' },
+    { t: 'Option (i) hat immer einen höheren Barwert.', why: 'Bei kleinem Zins ist die ewige Rente viel mehr wert.' },
+    { t: 'Option (ii) hat immer einen höheren Barwert.', why: 'Bei grossem Zins zählen ferne Zahlungen kaum, dann gewinnen die höheren 2 CHF.' }],
+    '<p>$2\\cdot\\frac{1-(1+i)^{-7}}{i}=\\frac{1.5}{i}\\iff2(1-(1+i)^{-7})=1.5\\iff(1+i)^{-7}=0.25\\iff1+i=4^{1/7}\\approx1.2190$. Also $i\\approx21.90\\,\\%$.</p>');
+});
+real('2.3', 'HS2024 H A2 F3', () => {
+  const C = (10000 - 8000 * 1.03 ** 5) / (1.03 * (1.03 ** 5 - 1) / 0.03); assert(Math.round(C) === 133, 'C ' + C);
+  return NUM('Sie haben 8\'000 CHF auf einem Sparkonto (3 % p. a.) und zahlen ab sofort zu Beginn jedes Jahres zusätzlich $C$ CHF ein. Nach 5 Jahren wollen Sie 10\'000 CHF haben. Wie gross ist $C$? (auf CHF gerundet)', C,
+    `<p>Endwert nach 5 Jahren: $8000\\cdot1.03^5+C\\cdot1.03\\cdot\\frac{1.03^5-1}{0.03}=10\'000$ (vorschüssige Rente).</p>$$C=\\frac{10\'000-9\'274.19}{5.46841}\\approx132.73\\to133\\text{ CHF}$$`,
+    { unit: 'CHF', abs: 1.01, rel: 0, show: '133 CHF', mist: [{ v: (10000 - 8000 * 1.03 ** 5) / ((1.03 ** 5 - 1) / 0.03), why: 'Die Zahlungen sind zu <i>Beginn</i> jedes Jahres (vorschüssig). Darum kommt der Faktor $1.03$ dazu.' }, { v: (10000 - 8000) / 5, why: 'Die Zinsen fehlen: Das Anfangskapital und die Einzahlungen wachsen mit 3 % p. a.' }], check: () => C });
+});
+real('2.3', 'HS2024 N A2 F3', () => {
+  let K = 0; for (let t = 0; t < 6; t++) K = K * 1.03 + 800; let n = 0; while (true) { K = K * 1.03; if (K < 800 - 1e-9) break; K -= 800; n++; }
+  assert(n === 7, 'n ' + n);
+  return MC('Sie zahlen 6 Jahre lang am Ende jedes Jahres 800 CHF auf ein Konto (3 % p. a.). Danach heben Sie am Ende jedes Jahres 800 CHF ab. Wie oft können Sie den vollen Betrag von 800 CHF abheben?', '7 Mal', [
+    { t: '6 Mal', why: 'Durch die Zinsen reicht es für mehr als 6 Abhebungen.' },
+    { t: '5 Mal', why: 'Durch die Zinsen reicht es sogar für mehr als 6 Abhebungen.' },
+    { t: '8 Mal', why: 'Barwert von 8 Abhebungen: $800\\cdot a_{8}\\approx5\'616>5\'174.73$. Das reicht nicht.' },
+    { t: '9 Mal', why: 'Zu viel: Schon 8 volle Abhebungen gehen nicht.' },
+    { t: '12 Mal', why: 'Zu viel: Schon 8 volle Abhebungen gehen nicht.' }],
+    '<p>Kontostand nach 6 Jahren: $800\\cdot\\frac{1.03^6-1}{0.03}\\approx5\'174.73$. $n$ volle Abhebungen gehen, solange $800\\cdot\\frac{1-1.03^{-n}}{0.03}\\le5\'174.73$: Für $n=7$ ist das $\\approx4\'984.2$ (ok), für $n=8$ $\\approx5\'615.8$ (zu viel). Also 7 Mal.</p>');
+});
+// Geometrische Reihe als Anwendung
+real('1.4', 'HS2024 N A2 F1', () => {
+  let T = 0; while (2 ** (T + 1) - 1 < 400000) T++; assert(T === 18, 'T');
+  return MC('Ein Startup produziert bei $t=0$ eine Einheit und verdoppelt danach seine Produktion in jedem Zeitschritt. Was ist der kleinste Zeitpunkt $T$, sodass die kumulierte Produktion von $t=0$ bis $T$ mindestens 400\'000 Einheiten beträgt?', '$T=18$', [
+    { t: '$T=17$', why: 'Bis $T=17$ sind es $2^{18}-1=262\'143$ Einheiten, zu wenig.' },
+    { t: '$T=20$', why: 'Schon bei $T=18$ sind es $2^{19}-1=524\'287\\ge400\'000$.' },
+    { t: '$T=54$', why: 'Viel zu gross: Verdopplung wächst sehr schnell.' },
+    { t: '$T=200$', why: 'Viel zu gross: $2^{19}$ ist schon über eine halbe Million.' }],
+    '<p>Summe $1+2+4+\\dots+2^T=2^{T+1}-1$ (geometrische Reihe mit $q=2$). Bedingung $2^{T+1}-1\\ge400\'000\\iff T+1\\ge\\log_2(400\'001)\\approx18.6$. Also $T+1=19$, $T=18$.</p>');
+});
+
+// ---------- Serie 2: Funktionen, Stetigkeit, Bolzano · Serie 3: L'Hôpital ----------
+const lim = (f, x0, side = 0) => { const h = [1e-4, 1e-5, 1e-6]; return side >= 0 ? f(x0 + h[1]) : f(x0 - h[1]); };
+
+// ----- 2.4 Funktionen -----
+real('2.4', 'HS2019 H A2 F6', () => MC('$f$ und $g$ sind Funktionen mit Definitionsbereichen $D_f$ und $D_g$. Sei $h=f\\circ g$, also $h(x)=f(g(x))$. Was gilt für den Definitionsbereich $D_h$?', '$D_h\\subseteq D_g$', [
+  { t: '$D_h=D_f\\cup D_g$', why: 'Für $h(x)$ muss zuerst $g(x)$ definiert sein, also $x\\in D_g$. Punkte nur aus $D_f$ reichen nicht.' },
+  { t: '$D_h\\subseteq D_f$', why: '$x$ wird zuerst in $g$ eingesetzt. Ob $x$ selbst in $D_f$ liegt, spielt keine Rolle, sondern ob $g(x)\\in D_f$.' },
+  { t: '$D_h=D_f\\cap D_g$', why: 'Bedingung ist $x\\in D_g$ und $g(x)\\in D_f$, nicht $x\\in D_f$. Beispiel: $g(x)=x+10$, $f(x)=\\sqrt x$: $x=-5\\notin D_f$, aber $h(-5)=\\sqrt5$ existiert.' }],
+  '<p>$D_h=\\{x\\in D_g:\\ g(x)\\in D_f\\}$. Jedes $x$ in $D_h$ liegt also sicher in $D_g$.</p>'));
+real('2.4', 'HS2020 H A2 F7', () => {
+  let mx = -9; for (let x = 0; x < 7; x += 1e-4) mx = Math.max(mx, Math.sin(x) + Math.cos(x)); assert(near(mx, Math.SQRT2, 1e-6), 'max');
+  return MC('Für $f(x)=\\sin(x)+\\cos(x)$ mit $D_f=\\mathbb R$ gilt für den Wertebereich $W_f$:', T`$W_f=[-\sqrt2,\sqrt2]$`, [
+    { t: '$W_f=[-1,1]$', why: 'Bei $x=\\frac\\pi4$ ist $f=\\frac{\\sqrt2}2+\\frac{\\sqrt2}2=\\sqrt2>1$.' },
+    { t: '$W_f=[-2,2]$', why: '$\\sin$ und $\\cos$ werden nie gleichzeitig 1. Das Maximum ist nur $\\sqrt2$.' },
+    { t: '$W_f=[0,2]$', why: 'Bei $x=\\pi$ ist $f=0-1=-1<0$.' },
+    { t: T`$W_f=[-\frac\pi2,\frac\pi2]$`, why: 'Das ist der Wertebereich von $\\arcsin$, hat hier nichts zu suchen.' }],
+    '<p>$\\sin x+\\cos x=\\sqrt2\\sin\\left(x+\\frac\\pi4\\right)$. Da $\\sin$ alle Werte in $[-1,1]$ annimmt, ist $W_f=[-\\sqrt2,\\sqrt2]$. Alternativ: $f\'(x)=\\cos x-\\sin x=0$ bei $x=\\frac\\pi4$, dort ist $f=\\sqrt2$.</p>');
+});
+real('2.4', 'HS2020 N A2 F7', () => MC('Für $f(x)=\\cos(x)\\cdot\\sin(x)$ mit $D_f=\\mathbb R$ gilt für den Wertebereich $W_f$:', T`$W_f=[-\frac12,\frac12]$`, [
+  { t: '$W_f=[-1,1]$', why: '$\\sin$ und $\\cos$ werden nie gleichzeitig $\\pm1$. Das Produkt bleibt kleiner.' },
+  { t: T`$W_f=[-\sqrt2,\sqrt2]$`, why: 'Das ist der Wertebereich von $\\sin x+\\cos x$ (Summe), nicht vom Produkt.' },
+  { t: '$W_f=[-2,2]$', why: 'Viel zu gross: Beide Faktoren liegen in $[-1,1]$.' },
+  { t: T`$W_f=[-\frac\pi2,\frac\pi2]$`, why: 'Das ist der Wertebereich von $\\arcsin$.' }],
+  '<p>$\\sin x\\cos x=\\frac12\\sin(2x)$. Da $\\sin(2x)$ alle Werte in $[-1,1]$ annimmt, ist $W_f=[-\\frac12,\\frac12]$.</p>'));
+real('2.4', 'HS2020 H A2 F4', () => MC('$x_0$ heisst Fixpunkt von $f$, wenn $f(x_0)=x_0$. Welche Aussage ist wahr?', 'Wenn $f$ invertierbar ist und einen Fixpunkt hat, dann hat auch $f^{-1}$ einen Fixpunkt.', [
+  { t: 'Wenn $f$ invertierbar ist, hat $f$ keinen Fixpunkt.', why: 'Gegenbeispiel: $f(x)=x$ ist invertierbar und jeder Punkt ist Fixpunkt.' },
+  { t: 'Wenn $f$ invertierbar ist und $f^{-1}$ mehrere Fixpunkte hat, hat $f$ höchstens einen.', why: 'Fixpunkte von $f$ und $f^{-1}$ sind dieselben. Hat $f^{-1}$ mehrere, hat $f$ genauso viele.' },
+  { t: 'Wenn $f$ invertierbar ist, hat $f$ mindestens einen Fixpunkt.', why: 'Gegenbeispiel: $f(x)=x+1$ ist invertierbar, hat aber keinen Fixpunkt.' },
+  { t: 'Wenn $f$ einen Fixpunkt hat, ist $f$ invertierbar.', why: 'Gegenbeispiel: $f(x)=x^2$ hat den Fixpunkt 0, ist auf $\\mathbb R$ aber nicht invertierbar.' }],
+  '<p>Aus $f(x_0)=x_0$ folgt durch Anwenden von $f^{-1}$: $x_0=f^{-1}(x_0)$. Also ist $x_0$ auch Fixpunkt von $f^{-1}$.</p>'));
+
+// ----- 2.5 Stetigkeit -----
+real('2.5', 'HS2024 H A2 F3', () => {
+  const f = (x) => 1 / Math.log(x) - 1 / (x - 1); assert(near(lim(f, 1), 0.5, 1e-3) && near(lim(f, 1, -1), 0.5, 1e-3), 'lim');
+  return MC('Sei $f(x)=\\frac{1}{\\ln(x)}-\\frac{1}{x-1}$ für $x\\neq1$ und $f(1)=a$. Für welchen Wert von $a$ ist $f$ stetig auf $(0,\\infty)$?', T`$a=\frac12$`, [
+    { t: '$a=\\infty$', why: '$\\infty$ ist keine reelle Zahl. Der Grenzwert ist endlich: $\\frac12$.' },
+    { t: '$a=1$', why: 'Der Grenzwert ist $\\frac12$. Beide Brüche einzeln gehen gegen $\\pm\\infty$, die Differenz aber nicht.' },
+    { t: T`$a=-\frac12$`, why: 'Vorzeichen falsch. $\\frac1{\\ln x}-\\frac1{x-1}\\to+\\frac12$ (z. B. bei $x=1.001$ ist $f\\approx0.4998$).' },
+    { t: 'Für kein $a$ stetig.', why: 'Der Grenzwert existiert und ist $\\frac12$. Mit $a=\\frac12$ ist $f$ stetig.' }],
+    '<p>Auf einen Bruch bringen: $f(x)=\\frac{x-1-\\ln x}{(x-1)\\ln x}$, Typ $\\frac00$. L\'Hôpital: $\\frac{1-\\frac1x}{\\ln x+\\frac{x-1}x}=\\frac{x-1}{x\\ln x+x-1}$, wieder $\\frac00$. Nochmals: $\\frac{1}{\\ln x+1+1}\\to\\frac12$.</p>');
+});
+real('2.5', 'HS2019 N A2 F6', () => MC('Sei $f(x)=\\dfrac{x^2-2x-3}{x^2+3x+2}$ für $x\\neq-2,\\,x\\neq-1$, sowie $f(-2)=2$ und $f(-1)=-4$. Welche Aussage ist korrekt?', '$f$ ist nur bei $x=-2$ unstetig.', [
+  { t: '$f$ ist überall stetig.', why: 'Bei $x=-2$ hat $f$ einen Pol (Nenner 0, Zähler $5\\neq0$). Da hilft kein Funktionswert.' },
+  { t: '$f$ ist nur bei $x=-1$ unstetig.', why: 'Bei $x=-1$ ist der Grenzwert $\\frac{-1-3}{-1+2}=-4=f(-1)$, also stetig.' },
+  { t: '$f$ ist bei $x=-2$ und $x=-1$ unstetig.', why: 'Bei $x=-1$ ist die Lücke mit dem richtigen Wert $-4$ geschlossen.' }],
+  '<p>Faktorisieren: $f(x)=\\frac{(x-3)(x+1)}{(x+1)(x+2)}=\\frac{x-3}{x+2}$ für $x\\neq-1$. Bei $x=-1$: Grenzwert $\\frac{-4}{1}=-4=f(-1)$, stetig. Bei $x=-2$: Pol, unstetig.</p>'));
+real('2.5', 'HS2024 N A2 F6', () => MC('Sei $f(x)=ax^2+bx+c$ für $x<1$ und $f(x)=\\ln(x)$ für $x\\ge1$. $f$ ist stetig, wenn …', '$a=-b$ und $c=0$.', [
+  { t: '$a+b=0$.', why: 'Das reicht nicht: Nötig ist $a+b+c=0$. Mit $a+b=0$ und $c=5$ springt $f$ bei 1.' },
+  { t: '$b+c=0$.', why: 'Das reicht nicht: Nötig ist $a+b+c=0$, also müsste zusätzlich $a=0$ sein.' },
+  { t: 'Keine der genannten Kombinationen.', why: 'Doch: $a=-b$ und $c=0$ ergibt $a+b+c=0$.' }],
+  '<p>Bei $x=1$ muss der linke Grenzwert gleich $f(1)=\\ln1=0$ sein: $a+b+c=0$. Das ist bei $a=-b$, $c=0$ erfüllt. Für $x\\neq1$ sind beide Teile stetig.</p>'));
+real('2.5', 'HS2025 H A2 F10', () => {
+  for (const a of [-2, 0.5, 3]) { const f = (x) => Math.log((1 + x) ** a) / (Math.exp(a * x) - 1); assert(near(lim(f, 0), 1, 1e-3), 'a=' + a); }
+  return MC('Sei $a\\neq0$ und $f(x)=\\dfrac{\\ln\\left((1+x)^a\\right)}{e^{ax}-1}$ für $x\\in(-1,0)\\cup(0,\\infty)$, sowie $f(0)=b$. Damit $f$ auf $(-1,\\infty)$ stetig ist, muss gelten:', '$b=1$ und $a$ beliebig ($a\\neq0$).', [
+    { t: '$a=b=1$.', why: 'Das funktioniert, ist aber nicht nötig: Für jedes $a\\neq0$ ist der Grenzwert 1.' },
+    { t: '$b=0$ und $a=1$.', why: 'Der Grenzwert ist 1, nicht 0.' },
+    { t: '$a\\neq0$ und $b\\in(1,\\infty)$.', why: '$b$ muss genau gleich dem Grenzwert 1 sein.' },
+    { t: 'Keine der Antworten.', why: 'Doch: $b=1$, $a$ beliebig ist richtig.' }],
+    '<p>$\\ln((1+x)^a)=a\\ln(1+x)$. Typ $\\frac00$, L\'Hôpital: $\\frac{a\\cdot\\frac1{1+x}}{a\\,e^{ax}}\\to\\frac aa=1$. Also muss $b=1$ sein, und $a\\neq0$ ist beliebig.</p>');
+});
+real('2.5', 'HS2025 N A2 F10', () => {
+  for (const a of [-2, 0.5, 3]) { const f = (x) => (Math.sqrt(1 + x) - 1) / (Math.exp(a * x) - 1); assert(near(lim(f, 0), 1 / (2 * a), 1e-3), 'a=' + a); }
+  return MC('Sei $a\\neq0$ und $f(x)=\\dfrac{\\sqrt{1+x}-1}{e^{ax}-1}$ für $x\\in[-1,0)\\cup(0,\\infty)$, sowie $f(0)=b$. Damit $f$ auf $[-1,\\infty)$ stetig ist, muss gelten:', T`$b=\frac{1}{2a}$`, [
+    { t: '$a=b=1$.', why: 'Bei $a=1$ wäre der Grenzwert $\\frac12$, nicht 1.' },
+    { t: '$b=2a$.', why: 'Kehrwert verwechselt: Der Grenzwert ist $\\frac{1}{2a}$.' },
+    { t: '$b>0$.', why: '$b$ muss genau gleich dem Grenzwert sein. Bei $a<0$ ist der sogar negativ.' },
+    { t: '$b=1$.', why: 'Der Grenzwert hängt von $a$ ab: $\\frac1{2a}$.' }],
+    '<p>Typ $\\frac00$. L\'Hôpital: $\\frac{\\frac{1}{2\\sqrt{1+x}}}{a\\,e^{ax}}\\to\\frac{1/2}{a}=\\frac1{2a}$. Also $b=\\frac1{2a}$.</p>');
+});
+real('2.5', 'HS2025 N A2 F7', () => MC('Sei $f(x)=1+x^2$ und $g(x)=\\ln(1+x)$ auf $(-1,\\infty)$. Weiter sei $h(x)=\\frac{f(x)}{g(x)}$ für $x\\neq0$ und $h(0)=5$. Welche Aussage ist auf $(-1,\\infty)$ <b>falsch</b>?', '$h$ ist stetig.', [
+  { t: '$f+g$ ist stetig.', why: 'Stimmt: Summe stetiger Funktionen ist stetig.' },
+  { t: '$f-g$ ist stetig.', why: 'Stimmt: Differenz stetiger Funktionen ist stetig.' },
+  { t: '$f\\cdot g$ ist stetig.', why: 'Stimmt: Produkt stetiger Funktionen ist stetig.' },
+  { t: '$g\\cdot h$ ist nicht stetig.', why: 'Stimmt: Für $x\\neq0$ ist $g\\cdot h=f\\to1$, aber $(g\\cdot h)(0)=0\\cdot5=0$. Also unstetig.' }],
+  '<p>Bei $x=0$ ist $g(0)=\\ln1=0$, aber $f(0)=1$. Also hat $h=\\frac fg$ dort einen Pol ($\\pm\\infty$). Kein Wert für $h(0)$ macht $h$ stetig.</p>'));
+real('2.5', 'HS2020 N A2 F6', () => MC('Welche Behauptung ist im Allgemeinen <b>falsch</b>?', 'Ist das Produkt $f\\cdot g$ stetig, dann sind $f$ und $g$ beide stetig.', [
+  { t: 'Ist $f$ auf einem Intervall $I$ stetig, so ist das Bild $f(I)$ ein Intervall.', why: 'Das stimmt (Zwischenwertsatz).' },
+  { t: 'Sind $f$ und $g$ stetig, so ist $f+g$ auf $D_f\\cap D_g$ stetig.', why: 'Das stimmt: Summen stetiger Funktionen sind stetig.' },
+  { t: 'Ist $f$ auf $(a,b)$ differenzierbar, so ist $f$ auf $(a,b)$ stetig.', why: 'Das stimmt: Differenzierbarkeit impliziert Stetigkeit.' }],
+  '<p>Gegenbeispiel: $f(x)=1$ für $x\\ge0$, $f(x)=-1$ für $x<0$ (unstetig) und $g=f$. Dann ist $f\\cdot g=1$ überall stetig.</p>'));
+real('2.5', 'HS2025 H A2 F9', () => MC('Sei $f:D_f\\to\\mathbb R$ eine Funktion. Dann gilt:', 'Keine der genannten Aussagen ist korrekt.', [
+  { t: 'Ist $f$ überall differenzierbar, so auch $|f|$.', why: 'Gegenbeispiel: $f(x)=x$ ist differenzierbar, $|x|$ hat bei 0 einen Knick.' },
+  { t: 'Ist $|f|$ überall stetig, so auch $f$.', why: 'Gegenbeispiel: $f=1$ für $x\\ge0$, $f=-1$ für $x<0$. $|f|=1$ ist stetig, $f$ springt.' },
+  { t: 'Ist $f(x)\\ge0$ überall, so ist $|f|$ differenzierbar.', why: 'Dann ist $|f|=f$, aber $f$ muss gar nicht differenzierbar sein (z. B. $f(x)=|x|$).' }],
+  '<p>Alle drei Aussagen haben ein Gegenbeispiel (siehe Erklärungen).</p>'));
+
+// ----- 2.6 Bolzano -----
+real('2.6', 'HS2021 N A2 F7', () => MC('$f$ ist stetig und $[a,b]\\subset D_f$ mit $f(a)\\,f(b)>0$. Daraus folgt:', '$f$ kann in $[a,b]$ keine, viele oder genau eine Nullstelle haben.', [
+  { t: '$f$ hat genau eine Nullstelle in $[a,b]$.', why: '$f(a)f(b)>0$ heisst: gleiches Vorzeichen an beiden Enden. Bolzano sagt dann gar nichts.' },
+  { t: '$f$ hat mindestens eine Nullstelle in $[a,b]$.', why: 'Gegenbeispiel: $f(x)=1$ hat keine Nullstelle.' },
+  { t: '$f$ hat keine Nullstelle in $[a,b]$.', why: 'Gegenbeispiel: $f(x)=x^2$ auf $[-1,1]$: $f(-1)f(1)=1>0$, aber $f(0)=0$.' }],
+  '<p>Bolzano braucht einen Vorzeichenwechsel ($f(a)f(b)<0$). Bei gleichem Vorzeichen ist alles möglich: $f=1$ (keine), $f=x^2$ auf $[-1,1]$ (eine), $f=\\sin$ auf $[0.5,\\,3\\pi+0.5]$ (mehrere).</p>'));
+real('2.6', 'HS2021 N2 A2 F7', () => MC('$f$ ist stetig und $[a,b]\\subset D_f$ mit $f(a)\\,f(b)<0$. Es folgt:', '$f$ hat mindestens eine Nullstelle in $[a,b]$.', [
+  { t: '$f$ hat genau eine Nullstelle in $[a,b]$.', why: 'Bolzano garantiert nur Existenz. Für Eindeutigkeit braucht man z. B. strenge Monotonie.' },
+  { t: '$f$ hat keine Nullstelle in $[a,b]$.', why: 'Im Gegenteil: Der Vorzeichenwechsel erzwingt eine Nullstelle.' },
+  { t: '$f$ hat entweder keine oder mehr als eine Nullstelle.', why: 'Mindestens eine ist garantiert. Genau eine ist auch möglich (z. B. $f(x)=x$ auf $[-1,1]$).' }],
+  '<p>Nullstellensatz von Bolzano: stetig und Vorzeichenwechsel, also mindestens eine Nullstelle.</p>'));
+real('2.6', 'HS2025 H A2 F7', () => MC('$f$ und $g$ sind stetig auf $[a,b]$ mit $f(a)f(b)<0$ und $g(a)g(b)<0$. Sei $h(x)=f(x)\\cdot g(x)$. Dann folgt:', 'Es gibt ein $\\hat x\\in[a,b]$ mit $h(\\hat x)=0$.', [
+  { t: '$h$ ist stetig und $h(a)h(b)<0$.', why: '$h(a)h(b)=f(a)f(b)\\cdot g(a)g(b)$ ist ein Produkt zweier negativer Zahlen, also positiv.' },
+  { t: '$h$ ist nicht stetig.', why: 'Produkte stetiger Funktionen sind stetig.' },
+  { t: 'Es gibt ein eindeutiges $\\tilde x$ mit $h(\\tilde x)=0$.', why: 'Eindeutig ist das nicht: Die Nullstellen von $f$ und $g$ können verschieden sein, dann hat $h$ mindestens zwei.' },
+  { t: '$h$ ist nicht stetig und $h(a)h(b)>0$.', why: '$h$ ist stetig (Produkt stetiger Funktionen).' }],
+  '<p>Nach Bolzano hat $f$ eine Nullstelle $\\hat x\\in[a,b]$. Dort ist auch $h(\\hat x)=f(\\hat x)g(\\hat x)=0$. Auf $h$ selbst kann man Bolzano nicht anwenden, weil $h(a)h(b)>0$.</p>'));
+real('2.6', 'HS2023 N A2 F7', () => {
+  const f = (x) => Math.log(2 * x) + Math.exp(x / 100 + 0.1) - 2; assert(f(0.5) < 0 && f(10) > 0, 'vz');
+  return MC('Für welche Funktion kann man mit Bolzano die Existenz einer <b>eindeutigen</b> Nullstelle in $[0.5,\\,10]$ beweisen?', T`$f(x)=\ln(2x)+e^{\frac{x}{100}+0.1}-2$`, [
+    { t: T`$f(x)=e^{-\frac{1}{x-2}}+1$`, why: 'Bei $x=2$ nicht definiert (also nicht stetig auf dem Intervall), und ausserdem immer $>0$.' },
+    { t: T`$f(x)=\sin(x)^2-1$`, why: 'Immer $\\le0$, kein Vorzeichenwechsel. Ausserdem gibt es mehrere Nullstellen ($\\frac\\pi2,\\frac{3\\pi}2,\\dots$).' },
+    { t: T`$f(x)=\ln(1-x)+e^{0.02x}-3$`, why: '$\\ln(1-x)$ ist für $x\\ge1$ nicht definiert.' },
+    { t: 'Keine.', why: 'Doch: Die Funktion mit $\\ln(2x)$ erfüllt alle Bedingungen.' }],
+    `<p>$f$ ist stetig auf $[0.5,10]$. $f(0.5)=\\ln1+e^{0.105}-2\\approx${nt(f(0.5), 3)}<0$ und $f(10)=\\ln20+e^{0.2}-2\\approx${nt(f(10), 3)}>0$. Also existiert eine Nullstelle. $f'(x)=\\frac1x+\\frac1{100}e^{\\frac x{100}+0.1}>0$, also streng steigend und die Nullstelle ist eindeutig.</p>`);
+});
+
+// ----- 3.3 L'Hôpital -----
+real('3.3', 'HS2023 H A2 F2', () => {
+  const f = (x) => Math.sin(6 * x) / (1 - 2 * Math.cos(2 * x)); assert(near(lim(f, Math.PI / 6), -Math.sqrt(3), 1e-3), 'lim');
+  return MC('Der Grenzwert $\\displaystyle\\lim_{x\\to\\frac\\pi6}\\frac{\\sin(6x)}{1-2\\cos(2x)}$ ist:', T`$-\sqrt3$`, [
+    { t: T`$\frac13$`, why: 'Ableitungen nochmals prüfen: Zähler $6\\cos(6x)\\to-6$, Nenner $4\\sin(2x)\\to2\\sqrt3$.' },
+    { t: T`$-\frac13$`, why: 'Ableitungen nochmals prüfen: Zähler $6\\cos(\\pi)=-6$, Nenner $4\\sin(\\frac\\pi3)=2\\sqrt3$.' },
+    { t: '$0$', why: 'Nur der Zähler ist 0? Nein, der Nenner auch: $1-2\\cos\\frac\\pi3=0$. Typ $\\frac00$, also L\'Hôpital.' },
+    { t: '$2\\pi$', why: 'Kein $\\pi$ im Ergebnis: Setze nach dem Ableiten $x=\\frac\\pi6$ ein.' }],
+    '<p>Bei $x=\\frac\\pi6$: $\\sin\\pi=0$ und $1-2\\cos\\frac\\pi3=0$, Typ $\\frac00$. L\'Hôpital:</p>$$\\lim\\frac{6\\cos(6x)}{4\\sin(2x)}=\\frac{6\\cos\\pi}{4\\sin\\frac\\pi3}=\\frac{-6}{2\\sqrt3}=-\\sqrt3$$');
+});
+real('3.3', 'HS2023 N A2 F2', () => {
+  const f = (x) => Math.log(5 * x) / Math.sin(5 * Math.PI * x); assert(near(lim(f, 0.2), -1 / Math.PI, 1e-3), 'lim');
+  return MC('Der Grenzwert $\\displaystyle\\lim_{x\\to\\frac15}\\frac{\\ln(5x)}{\\sin(5\\pi x)}$ ist:', T`$-\frac1\pi$`, [
+    { t: T`$\frac5\pi$`, why: 'Die Ableitung von $\\ln(5x)$ ist $\\frac1x$, bei $x=\\frac15$ also 5. Und der Nenner ergibt $5\\pi\\cos\\pi=-5\\pi$.' },
+    { t: '$0$', why: 'Auch der Nenner ist 0 ($\\sin\\pi=0$). Typ $\\frac00$.' },
+    { t: T`$\frac1\pi$`, why: 'Vorzeichen: $\\cos(5\\pi\\cdot\\frac15)=\\cos\\pi=-1$.' },
+    { t: '$-\\infty$', why: 'Typ $\\frac00$, L\'Hôpital gibt einen endlichen Wert.' }],
+    '<p>Bei $x=\\frac15$: $\\ln1=0$, $\\sin\\pi=0$. L\'Hôpital: $\\frac{1/x}{5\\pi\\cos(5\\pi x)}\\to\\frac{5}{5\\pi\\cdot(-1)}=-\\frac1\\pi$.</p>');
+});
+real('3.3', 'HS2019 N A2 F1', () => {
+  const f = (x) => (2 * Math.sin(x) - Math.sin(2 * x)) / (x - Math.sin(x)); assert(near(f(1e-3), 6, 1e-3), 'lim');
+  return MC('Der Grenzwert $\\displaystyle\\lim_{x\\to0}\\frac{2\\sin(x)-\\sin(2x)}{x-\\sin(x)}$ ist:', '$6$', [
+    { t: '$0$', why: 'Typ $\\frac00$. Man muss mehrmals L\'Hôpital anwenden (dreimal), bis der Nenner nicht mehr 0 ist.' },
+    { t: '$2$', why: 'Nach dreimaligem Ableiten: Zähler $-2\\cos x+8\\cos2x\\to6$, Nenner $\\cos x\\to1$.' },
+    { t: '$4$', why: 'Nach dreimaligem Ableiten: Zähler $\\to6$, Nenner $\\to1$.' },
+    { t: '$8$', why: 'Beim Ableiten von $\\sin(2x)$ kommt der Faktor $2$ jedes Mal dazu: dritte Ableitung $-8\\cos(2x)$. Mit $-2\\cos x$ zusammen: $-2+8=6$.' }],
+    '<p>Dreimal L\'Hôpital (jedes Mal $\\frac00$):</p>$$\\frac{2\\cos x-2\\cos2x}{1-\\cos x}\\to\\frac{-2\\sin x+4\\sin2x}{\\sin x}\\to\\frac{-2\\cos x+8\\cos2x}{\\cos x}\\to\\frac{6}{1}=6$$<p>Oder mit Taylor: Zähler $\\approx x^3$, Nenner $\\approx\\frac{x^3}6$.</p>');
+});
+real('3.3', 'HS2019 H A2 F2', () => MC('Der rechtsseitige Grenzwert $\\displaystyle\\lim_{x\\to0^+}x^x$ ist:', '$1$', [
+  { t: '$0$', why: 'Die Basis geht gegen 0, aber der Exponent auch. Typ $0^0$, man muss umformen.' },
+  { t: '$e$', why: '$x^x=e^{x\\ln x}$ und $x\\ln x\\to0$. Also $e^0=1$.' },
+  { t: '$e^e$', why: '$x^x=e^{x\\ln x}$ und $x\\ln x\\to0$. Also $e^0=1$.' }],
+  '<p>$x^x=e^{x\\ln x}$. $\\lim_{x\\to0^+}x\\ln x=\\lim\\frac{\\ln x}{1/x}$ (Typ $\\frac{-\\infty}{\\infty}$) $=\\lim\\frac{1/x}{-1/x^2}=\\lim(-x)=0$. Also $x^x\\to e^0=1$.</p>'));
+real('3.3', 'HS2021 N A2 F3', () => {
+  const f = (x) => ((Math.E + x) ** (2 * Math.log(Math.E + x)) - Math.E ** 2) / x; assert(near(f(1e-6), 4 * Math.E, 1e-4), 'lim');
+  return MC('Der Grenzwert $\\displaystyle\\lim_{x\\to0}\\frac1x\\left((e+x)^{2\\ln(e+x)}-e^2\\right)$ ist:', '$4e$', [
+    { t: 'nicht definiert.', why: 'Typ $\\frac00$, L\'Hôpital liefert einen Wert.' },
+    { t: T`$\frac4e$`, why: 'Ableitung von $e^{2\\ln^2(e+x)}$ ist $e^{2\\ln^2(e+x)}\\cdot\\frac{4\\ln(e+x)}{e+x}$. Bei 0: $e^2\\cdot\\frac4e=4e$.' },
+    { t: '$4e^2$', why: 'Der Faktor $\\frac{1}{e+x}$ beim Ableiten von $\\ln(e+x)$ fehlt.' }],
+    '<p>$(e+x)^{2\\ln(e+x)}=e^{2\\ln^2(e+x)}$. Typ $\\frac00$, L\'Hôpital (oder Definition der Ableitung bei 0):</p>$$\\frac{d}{dx}e^{2\\ln^2(e+x)}=e^{2\\ln^2(e+x)}\\cdot\\frac{4\\ln(e+x)}{e+x}\\ \\to\\ e^2\\cdot\\frac{4}{e}=4e$$');
+});
+real('3.3', 'HS2020 N A2 F2', () => MC('Sei $n\\in\\mathbb N$. Der Grenzwert $\\displaystyle\\lim_{x\\to0^+}x^n\\ln(x)$ ist:', '$0$', [
+  { t: '$1$', why: 'Typ $0\\cdot(-\\infty)$. Umformen auf $\\frac{\\ln x}{x^{-n}}$ und L\'Hôpital ergibt $-\\frac{x^n}{n}\\to0$.' },
+  { t: '$-\\infty$', why: '$\\ln x\\to-\\infty$, aber $x^n\\to0$ gewinnt: Potenzen schlagen den Logarithmus.' },
+  { t: '$\\infty$', why: 'Das Produkt ist für kleine $x$ sogar negativ und geht gegen 0.' },
+  { t: 'existiert nicht.', why: 'Doch, der Grenzwert existiert: 0.' }],
+  '<p>$x^n\\ln x=\\frac{\\ln x}{x^{-n}}$, Typ $\\frac{-\\infty}{\\infty}$. L\'Hôpital: $\\frac{1/x}{-n\\,x^{-n-1}}=-\\frac{x^n}{n}\\to0$.</p>'));
+real('3.3', 'HS2019 H A2 F1', () => {
+  const f = (x) => 1 / (x - 1) - 1 / Math.log(x); assert(near(lim(f, 1), -0.5, 1e-3), 'lim');
+  return MC('Der rechtsseitige Grenzwert $\\displaystyle\\lim_{x\\to1^+}\\left(\\frac{1}{x-1}-\\frac{1}{\\ln(x)}\\right)$ ist:', T`$-\frac12$`, [
+    { t: '$0$', why: 'Typ $\\infty-\\infty$, der Grenzwert ist nicht 0. Auf einen Bruch bringen und L\'Hôpital.' },
+    { t: T`$\frac12$`, why: 'Vorzeichen: Hier steht $\\frac1{x-1}-\\frac1{\\ln x}$, das ist das Negative von $\\frac1{\\ln x}-\\frac1{x-1}\\to\\frac12$.' },
+    { t: '$\\infty$', why: 'Beide Brüche gehen gegen $+\\infty$, die Differenz bleibt aber endlich.' }],
+    '<p>$\\frac{\\ln x-(x-1)}{(x-1)\\ln x}$, Typ $\\frac00$. L\'Hôpital: $\\frac{\\frac1x-1}{\\ln x+\\frac{x-1}x}=\\frac{1-x}{x\\ln x+x-1}$, wieder $\\frac00$. Nochmals: $\\frac{-1}{\\ln x+2}\\to-\\frac12$.</p>');
+});
+
+// ---------- Serie 3: Ableitungen, Elastizität, Kurvendiskussion ----------
+const dnum = (f, x, h = 1e-6) => (f(x + h) - f(x - h)) / (2 * h);
+
+// ----- 3.1 Differenzierbarkeit -----
+real('3.1', 'HS2020 H A2 F10', () => {
+  const f = (x) => x * Math.abs(x); assert(near((f(1e-6) - f(0)) / 1e-6, 0, 1e-5) && near((f(-1e-6) - f(0)) / -1e-6, 0, 1e-5), 'diff0');
+  return MC(T`Gegeben ist $f:\mathbb R\to\mathbb R$, $f(x)=x\cdot|x|$. Dann gilt:`, '$f$ ist überall stetig und differenzierbar.', [
+    { t: '$f$ ist stetig in $0$, aber nicht differenzierbar in $0$.', why: T`Der Knick von $|x|$ wird durch den Faktor $x$ geglättet: $\frac{f(h)-f(0)}{h}=|h|\to0$ von beiden Seiten.` },
+    { t: '$f$ ist differenzierbar in $0$, aber nicht stetig in $0$.', why: 'Unmöglich: Differenzierbarkeit impliziert immer Stetigkeit.' },
+    { t: '$f$ ist in $0$ weder stetig noch differenzierbar.', why: T`$f(h)=h|h|\to0=f(0)$, also stetig, und sogar differenzierbar.` }],
+    T`<p>Für $x>0$ ist $f=x^2$, für $x<0$ ist $f=-x^2$. Also $f'(x)=2|x|$, und in $0$: $\lim_{h\to0}\frac{h|h|}{h}=\lim|h|=0$. Somit ist $f$ überall differenzierbar (und damit stetig).</p>`);
+});
+real('3.1', 'HS2020 N A2 F10', () => {
+  const f = (x) => Math.abs(x) * Math.sin(x); assert(near(f(1e-5) / 1e-5, 0, 1e-4) && near(f(-1e-5) / -1e-5, 0, 1e-4), 'diff0');
+  return MC(T`Gegeben ist $f:\mathbb R\to\mathbb R$, $f(x)=|x|\cdot\sin(x)$. Dann gilt:`, '$f$ ist überall stetig und differenzierbar.', [
+    { t: '$f$ ist stetig in $0$, aber nicht differenzierbar in $0$.', why: T`$\frac{|h|\sin h}{h}=|h|\cdot\frac{\sin h}{h}\to0\cdot1=0$ von beiden Seiten. Also differenzierbar mit $f'(0)=0$.` },
+    { t: '$f$ ist differenzierbar in $0$, aber nicht stetig in $0$.', why: 'Unmöglich: Differenzierbarkeit impliziert Stetigkeit.' },
+    { t: '$f$ ist in $0$ weder stetig noch differenzierbar.', why: T`$|x|$ und $\sin x$ sind stetig, also auch ihr Produkt.` }],
+    T`<p>Nur $x_0=0$ ist kritisch (Knick von $|x|$). Differenzenquotient: $\frac{|h|\sin h}{h}=|h|\frac{\sin h}{h}\to0$. Da $\sin(0)=0$, wird der Knick „weggedrückt“.</p>`);
+});
+real('3.1', 'HS2021 H A2 F3', () => {
+  const f = (x) => x ** Math.log(x * x); assert(near(dnum(f, Math.E), 4 * Math.E, 1e-4), 'd');
+  return MC(T`Gegeben sei $f(x)=x^{\ln(x^2)}$. Die Ableitung von $f$ in $x_0=e$ ist:`, '$4e$', [
+    { t: '$4e^2$', why: T`Vergessen, durch $x$ zu teilen: $f'(x)=f(x)\cdot\frac{4\ln x}{x}$, bei $e$: $e^2\cdot\frac4e=4e$.` },
+    { t: T`$\frac{4}{e^2}$`, why: T`Bei $x=e$ ist $f(e)=e^{\ln e^2}=e^2$, das kommt in den Zähler, nicht in den Nenner.` },
+    { t: T`$\frac4e$`, why: T`Der Faktor $f(e)=e^2$ fehlt: $f'(e)=e^2\cdot\frac4e=4e$.` },
+    { t: '$f$ ist in $x_0=e$ nicht differenzierbar.', why: T`Für $x>0$ ist $f=e^{2(\ln x)^2}$ eine Verkettung differenzierbarer Funktionen.` }],
+    T`<p>Schreibe $f(x)=e^{\ln(x^2)\ln x}=e^{2(\ln x)^2}$. Kettenregel: $f'(x)=e^{2(\ln x)^2}\cdot\frac{4\ln x}{x}$. Bei $x=e$: $e^2\cdot\frac4e=4e$.</p>`);
+});
+real('3.1', 'HS2021 N A2 F6', () => MC(T`Der Differenzenquotient $\frac{f(x_0+\Delta x)-f(x_0)}{\Delta x}$ von $f$ bei einer Änderung von $x_0$ zu $x_0+\Delta x$ ist …`, T`die durchschnittliche Änderung von $f$ bei einer Änderung von $x_0$ zu $x_0+\Delta x$.`, [
+  { t: 'die relative Änderung von $f$.', why: T`Die relative Änderung ist $\frac{\Delta f}{f(x_0)}$, ohne Division durch $\Delta x$.` },
+  { t: T`die absolute Änderung von $f$ bei einer Änderung von $x_0$ zu $x_0+\Delta x$.`, why: T`Die absolute Änderung ist nur der Zähler $\Delta f$.` },
+  { t: 'die relative Änderung von $f$ im Vergleich zur relativen Änderung von $x$.', why: T`Das wäre $\frac{\Delta f/f}{\Delta x/x}$, die Bogenelastizität.` },
+  { t: 'Keine der gegebenen Definitionen ist korrekt.', why: 'Doch: „durchschnittliche Änderung“ ist genau der Differenzenquotient.' }],
+  T`<p>$\frac{\Delta f}{\Delta x}$ = Änderung von $f$ pro Einheit von $x$ = durchschnittliche Änderung (Steigung der Sekante).</p>`));
+real('3.1', 'HS2022 H A2 F3', () => {
+  const f = (x) => Math.sin(Math.log(x * x + x + 1)); assert(near(dnum(f, 0), 1, 1e-6), 'd');
+  return MC(T`Gegeben ist $f(x)=\sin\left(\ln(x^2+x+1)\right)$. Die Ableitung von $f$ in $x_0=0$ ist:`, '$1$', [
+    { t: '$0$', why: T`Es ist $f(0)=\sin(0)=0$, aber gefragt ist $f'(0)=\cos(0)\cdot\frac{1}{1}=1$.` },
+    { t: '$2$', why: T`Die innere Ableitung $2x+1$ ist bei $x=0$ gleich $1$, nicht 2.` },
+    { t: T`$\pi$`, why: 'Kein Term liefert hier $\\pi$.' },
+    { t: 'f ist in $x_0=0$ nicht differenzierbar.', why: T`$x^2+x+1>0$ überall, also ist alles glatt.` }],
+    T`<p>Kettenregel: $f'(x)=\cos\left(\ln(x^2+x+1)\right)\cdot\frac{2x+1}{x^2+x+1}$. Bei $0$: $\cos(0)\cdot\frac11=1$.</p>`);
+});
+
+// ----- 3.2 Ableitungsregeln -----
+real('3.2', 'HS2020 H A2 F8', () => MC('$f$ und $g$ seien ungerade, differenzierbare Funktionen. Dann gilt:', T`$f'+g'$ ist gerade.`, [
+  { t: T`$f'+g'$ ist ungerade.`, why: T`Die Ableitung einer ungeraden Funktion ist gerade. Beispiel $f=g=x^3$: $f'+g'=6x^2$ ist gerade.` },
+  { t: T`$f'\cdot g'$ ist ungerade.`, why: T`gerade·gerade = gerade. Beispiel: $3x^2\cdot3x^2=9x^4$.` },
+  { t: 'Keine der Antworten ist im Allgemeinen richtig.', why: T`Doch: $f'$ und $g'$ sind gerade, also auch ihre Summe.` }],
+  T`<p>Aus $f(-x)=-f(x)$ folgt durch Ableiten $-f'(-x)=-f'(x)$, also $f'(-x)=f'(x)$: $f'$ ist gerade. Summe gerader Funktionen ist gerade.</p>`));
+real('3.2', 'HS2020 N A2 F8', () => MC('$f$ sei ungerade und $g$ gerade, beide differenzierbar. Dann gilt:', T`$f'\cdot g'$ ist ungerade.`, [
+  { t: T`$f'\cdot g'$ ist gerade.`, why: T`$f'$ ist gerade, $g'$ ist ungerade. gerade·ungerade = ungerade. Beispiel $f=x^3$, $g=x^2$: $3x^2\cdot2x=6x^3$.` },
+  { t: T`$f'+g'$ ist ungerade.`, why: T`Summe aus gerader und ungerader Funktion ist im Allgemeinen weder noch: $3x^2+2x$.` },
+  { t: T`$f'+g'$ ist gerade.`, why: T`Gegenbeispiel $3x^2+2x$: bei $x=1$ gleich 5, bei $x=-1$ gleich 1.` },
+  { t: 'Keine der Antworten ist im Allgemeinen richtig.', why: T`Doch: $f'g'$ ist immer ungerade.` }],
+  T`<p>Ableiten dreht die Parität: $f$ ungerade ⇒ $f'$ gerade; $g$ gerade ⇒ $g'$ ungerade. Produkt gerade·ungerade ist ungerade.</p>`));
+real('3.2', 'HS2020 H A2 F3', () => {
+  const f = (x) => x ** Math.log(x), d = (x) => 2 * x ** (Math.log(x) - 1) * Math.log(x); for (const x of [0.5, 2, 3.7]) assert(near(dnum(f, x), d(x), 1e-5), 'd');
+  return MC(T`Gegeben ist $f(x)=x^{\ln(x)}$. Welcher Ausdruck ist $f'(x)$?`, T`$f'(x)=2\,x^{\ln(x)-1}\ln(x)$`, [
+    { t: T`$f'(x)=\ln(x)\,x^{\ln(x)-1}$`, why: T`Das ist die Potenzregel mit festem Exponenten. Hier hängt aber auch der Exponent von $x$ ab, es fehlt der Faktor 2.` },
+    { t: T`$f'(x)=x^{\ln(x)}\cdot\frac{\ln(x)}{x}$`, why: T`$\frac{d}{dx}(\ln x)^2=\frac{2\ln x}{x}$, der Faktor 2 fehlt.` },
+    { t: 'Keine der Formeln ist korrekt.', why: T`Doch: $f'(x)=2x^{\ln x-1}\ln x$.` }],
+    T`<p>$f=e^{(\ln x)^2}$, also $f'=e^{(\ln x)^2}\cdot\frac{2\ln x}{x}=x^{\ln x}\cdot\frac{2\ln x}{x}=2x^{\ln x-1}\ln x$.</p>`);
+});
+real('3.2', 'HS2020 N A2 F3', () => {
+  const f = (x) => x ** (1 / x), d = (x) => (1 - Math.log(x)) * x ** (1 / x - 2); for (const x of [0.5, 2, 3.7]) assert(near(dnum(f, x), d(x), 1e-5), 'd');
+  return MC(T`Gegeben ist $f(x)=x^{1/x}$ für $x>0$. Welcher Ausdruck ist $f'(x)$?`, T`$f'(x)=(1-\ln x)\,x^{\frac1x-2}$`, [
+    { t: T`$f'(x)=\frac1x\,x^{\frac1x-1}$`, why: T`Potenzregel gilt nur für konstante Exponenten. Hier ist der Exponent $\frac1x$ variabel.` },
+    { t: T`$f'(x)=\frac{1}{x^2}(1+\ln x)\,x^{\frac1x}$`, why: T`Vorzeichen falsch: $\left(\frac{\ln x}{x}\right)'=\frac{1-\ln x}{x^2}$.` },
+    { t: 'Keine der Formeln ist korrekt.', why: 'Doch, siehe Lösung.' }],
+    T`<p>$f=e^{\frac{\ln x}{x}}$. Quotientenregel: $\left(\frac{\ln x}{x}\right)'=\frac{1-\ln x}{x^2}$. Also $f'=x^{1/x}\cdot\frac{1-\ln x}{x^2}=(1-\ln x)x^{\frac1x-2}$.</p>`);
+});
+real('3.2', 'HS2020 N A2 F4', () => MC(T`Gegeben sind $f$ und ihre Umkehrfunktion $f^{-1}$. Welche Aussage ist im Allgemeinen <b>falsch</b>?`, T`$D_f=D_{f^{-1}}$`, [
+  { t: T`Ist $f$ bei $x$ differenzierbar mit $f'(x)\neq0$, dann ist $f^{-1}$ bei $y=f(x)$ differenzierbar.`, why: T`Das ist wahr (Satz über die Umkehrableitung: $(f^{-1})'(y)=\frac{1}{f'(x)}$).` },
+  { t: T`$f(f^{-1}(x))=x$ für alle $x\in D_{f^{-1}}$.`, why: 'Das ist wahr, genau so ist die Umkehrfunktion definiert.' },
+  { t: T`Wenn $f$ monoton fallend ist, dann auch $f^{-1}$.`, why: 'Das ist wahr: Spiegeln an $y=x$ erhält die Monotonierichtung.' },
+  { t: T`Die Graphen von $f$ und $f^{-1}$ liegen symmetrisch zur Geraden $y=x$.`, why: 'Das ist wahr.' }],
+  T`<p>Es gilt $D_{f^{-1}}=W_f$, nicht $D_f$. Beispiel $f(x)=e^x$: $D_f=\mathbb R$, aber $D_{f^{-1}}=D_{\ln}=(0,\infty)$.</p>`));
+
+// ----- 3.4 Änderungsrate -----
+real('3.4', 'HS2021 N A2 F8', () => MC(T`Sei $f$ in $x_0$ differenzierbar. Die Wachstumsrate $\rho_f(x_0)$ approximiert, wenn $\Delta x$ nahe 0 ist, …`, T`die relative durchschnittliche Änderung $\frac{1}{f(x_0)}\cdot\frac{f(x_0+\Delta x)-f(x_0)}{\Delta x}$.`, [
+  { t: T`die absolute Änderung $f(x_0+\Delta x)-f(x_0)$.`, why: T`Die absolute Änderung wird durch das Differential $f'(x_0)\Delta x$ approximiert.` },
+  { t: T`die relative Änderung $\frac{f(x_0+\Delta x)-f(x_0)}{f(x_0)}$.`, why: T`Die wird durch $\rho_f(x_0)\cdot\Delta x$ approximiert, nicht durch $\rho_f$ allein.` },
+  { t: T`die durchschnittliche Änderung $\frac{f(x_0+\Delta x)-f(x_0)}{\Delta x}$.`, why: T`Die approximiert $f'(x_0)$. Für $\rho_f$ muss man noch durch $f(x_0)$ teilen.` }],
+  T`<p>$\rho_f(x_0)=\frac{f'(x_0)}{f(x_0)}$, und $f'(x_0)\approx\frac{\Delta f}{\Delta x}$. Also $\rho_f(x_0)\approx\frac{1}{f(x_0)}\frac{\Delta f}{\Delta x}$.</p>`));
+real('3.4', 'HS2023 H A2 F6', () => MC(T`Sei $g$ strikt positiv und $h(x)=\ln(g(x))$. Welche Beziehung gilt für die relative Änderungsrate $\rho_g(x)$?`, T`$\rho_g(x)=h'(x)$`, [
+  { t: T`$\rho_g(x)=h(x)$`, why: T`$h$ ist $\ln g$ selbst. Die Änderungsrate ist dessen Ableitung.` },
+  { t: T`$\rho_g(x)=e^{h(x)}$`, why: T`$e^{h(x)}=g(x)$, das ist die Funktion, nicht ihre Änderungsrate.` },
+  { t: T`$\rho_g(x)=\frac{h'(x)}{h(x)}$`, why: T`Das wäre $\rho_h$, die Änderungsrate von $h$, nicht von $g$.` },
+  { t: T`$\rho_g(x)=g'(x)$`, why: T`Es fehlt die Division durch $g(x)$.` }],
+  T`<p>$h'(x)=\frac{g'(x)}{g(x)}=\rho_g(x)$ (Kettenregel mit $(\ln u)'=\frac{u'}{u}$). Merke: Änderungsrate = Ableitung des Logarithmus.</p>`));
+real('3.4', 'HS2023 N A2 F6', () => MC(T`Welche Funktion $f(x)$ hat die relative Änderungsrate $\rho_f(x)=2x$?`, T`$f(x)=e^{x^2}$`, [
+  { t: T`$f(x)=e^{2x^2}$`, why: T`$\rho=(\ln f)'=(2x^2)'=4x$, zu gross.` },
+  { t: T`$f(x)=e^{2x}$`, why: T`$\rho=(2x)'=2$, konstant.` },
+  { t: T`$f(x)=2e^{x}$`, why: T`$\ln f=\ln2+x$, also $\rho=1$.` },
+  { t: 'Keine der Antworten ist korrekt.', why: T`Doch: $e^{x^2}$ hat $\rho=(x^2)'=2x$.` }],
+  T`<p>$\rho_f=(\ln f)'$. Gesucht: $\ln f$ mit Ableitung $2x$, also $\ln f=x^2(+c)$, $f=e^{x^2}$ (bis auf einen positiven Faktor).</p>`));
+
+// ----- 3.5 Elastizität -----
+real('3.5', 'HS2019 H A2 F7', () => MC(T`Eine Funktion $f$ mit $D_f\subseteq\mathbb R_{++}$ habe konstante Elastizität $\varepsilon_f=2$. Was gilt für die Wachstumsrate $\rho_f$?`, T`$\rho_f$ ist streng monoton fallend.`, [
+  { t: T`$\rho_f$ ist streng monoton wachsend.`, why: T`$\rho_f(x)=\frac2x$ wird kleiner, wenn $x$ wächst.` },
+  { t: T`$\rho_f$ ist konstant.`, why: T`Konstant ist $\varepsilon_f=x\rho_f$, nicht $\rho_f$ selbst.` },
+  { t: T`$\rho_f$ ist nicht monoton.`, why: T`$\frac2x$ ist auf $(0,\infty)$ durchgehend fallend.` }],
+  T`<p>$\varepsilon_f(x)=x\cdot\rho_f(x)=2$ ⇒ $\rho_f(x)=\frac2x$, streng fallend für $x>0$. (Beispiel: $f=x^2$.)</p>`));
+real('3.5', 'HS2019 H A2 F8', () => MC(T`$f$ ist differenzierbar, streng konkav und $f(x)>0$ für alle $x$. Für ein $x_0\neq0$ gilt $\varepsilon_f(x_0)=0$. Welche Aussage ist richtig?`, T`Bei $x_0$ besitzt $f$ ein lokales Maximum.`, [
+  { t: T`Bei $x_0$ ist $f$ elastisch.`, why: T`Elastisch heisst $|\varepsilon_f|>1$. Hier ist $\varepsilon_f=0$.` },
+  { t: T`Bei $x_0$ besitzt $f$ ein lokales Minimum.`, why: 'Bei einer streng konkaven Funktion ist ein stationärer Punkt ein Maximum.' },
+  { t: 'Keine der Antworten ist richtig.', why: 'Doch, siehe Lösung.' }],
+  T`<p>$\varepsilon_f(x_0)=x_0\frac{f'(x_0)}{f(x_0)}=0$ mit $x_0\neq0$ und $f(x_0)\neq0$ ⇒ $f'(x_0)=0$. Streng konkav ⇒ Maximum.</p>`));
+real('3.5', 'HS2022 N A2 F9', () => MC(T`$f$ ist differenzierbar, streng konvex und $f(x)>0$ für alle $x$. Für ein $x_0\neq0$ gilt $\varepsilon_f(x_0)=0$. Welche Aussage ist richtig?`, T`Bei $x_0$ besitzt $f$ ein lokales Minimum.`, [
+  { t: T`Bei $x_0$ ist $f$ elastisch.`, why: T`Elastisch heisst $|\varepsilon_f|>1$. Hier ist $\varepsilon_f=0$.` },
+  { t: T`Bei $x_0$ besitzt $f$ ein lokales Maximum.`, why: 'Bei einer streng konvexen Funktion ist ein stationärer Punkt ein Minimum.' },
+  { t: 'Keine der Antworten ist richtig.', why: 'Doch, siehe Lösung.' }],
+  T`<p>$\varepsilon_f(x_0)=x_0\frac{f'(x_0)}{f(x_0)}=0$, $x_0\neq0$, $f(x_0)>0$ ⇒ $f'(x_0)=0$. Streng konvex ⇒ Minimum.</p>`));
+real('3.5', 'HS2019 N A2 F7', () => MC(T`Für $f$ mit $D_f\subseteq\mathbb R_{++}$ ist die Änderungsrate $\rho_f(t)=\ln(t)$. Was gilt für die Elastizität $\varepsilon_f$?`, T`$\varepsilon_f$ ist nicht monoton.`, [
+  { t: T`$\varepsilon_f$ ist streng monoton fallend.`, why: T`$\varepsilon_f(t)=t\ln t$ hat Ableitung $\ln t+1$, die ab $t=\frac1e$ positiv ist.` },
+  { t: T`$\varepsilon_f$ ist streng monoton wachsend.`, why: T`Für $t<\frac1e$ ist $(t\ln t)'=\ln t+1<0$, dort fällt $\varepsilon_f$.` },
+  { t: T`$\varepsilon_f$ ist konstant.`, why: T`$t\ln t$ ist nicht konstant.` }],
+  T`<p>$\varepsilon_f(t)=t\cdot\rho_f(t)=t\ln t$. $(t\ln t)'=\ln t+1$: negativ für $t<\frac1e$, positiv für $t>\frac1e$. Minimum bei $\frac1e$, also nicht monoton.</p>`));
+real('3.5', 'HS2022 H A2 F9', () => MC(T`Sei $f$ differenzierbar. Welcher Ausdruck wird durch $\frac{x_0}{f(x_0)}\cdot\frac{f(x_0+\Delta x)-f(x_0)}{\Delta x}$ approximiert, wenn $\Delta x$ klein ist?`, T`Die Elastizität $\varepsilon_f(x_0)$.`, [
+  { t: T`Die Ableitung $f'(x_0)$.`, why: T`$f'$ wäre nur der Differenzenquotient, ohne den Faktor $\frac{x_0}{f(x_0)}$.` },
+  { t: T`Die Änderungsrate $\rho_f(x_0)$.`, why: T`$\rho_f=\frac{f'}{f}$, hier kommt aber noch der Faktor $x_0$ dazu.` },
+  { t: 'Das Differential $df$.', why: T`$df=f'(x_0)\,dx$ ist eine absolute Änderung.` }],
+  T`<p>$\varepsilon_f(x_0)=x_0\frac{f'(x_0)}{f(x_0)}$ und $f'(x_0)\approx\frac{\Delta f}{\Delta x}$.</p>`));
+real('3.5', 'HS2024 H A2 F4', () => MC(T`Die differenzierbare Funktion $f$ besitzt ein lokales Minimum in $x_0\in D_f$ und $f(x_0)\neq0$. Welche Aussage ist wahr?`, T`Für die Elastizität gilt $\varepsilon_f(x_0)=0$.`, [
+  { t: '$f$ ist streng konkav.', why: 'Eine streng konkave Funktion hat höchstens ein Maximum, kein lokales Minimum im Inneren.' },
+  { t: T`$f(x)>0$ für alle $x\in D_f$.`, why: T`Über das Vorzeichen weiss man nichts. Beispiel: $f(x)=x^2-1$ hat ein Minimum bei 0 mit $f(0)=-1$.` },
+  { t: T`$f(x)<0$ für alle $x\in D_f$.`, why: T`Beispiel: $f(x)=x^2+1$ ist überall positiv.` },
+  { t: T`Für die Änderungsrate gilt $\rho_f(x_0)>0$.`, why: T`$\rho_f(x_0)=\frac{f'(x_0)}{f(x_0)}=0$, weil $f'(x_0)=0$.` }],
+  T`<p>Lokales Minimum einer differenzierbaren Funktion ⇒ $f'(x_0)=0$. Also $\varepsilon_f(x_0)=x_0\frac{f'(x_0)}{f(x_0)}=0$ (Nenner $\neq0$).</p>`));
+
+// ----- 3.6 Monotonie & Krümmung -----
+real('3.6', 'HS2022 H A2 F8', () => MC('Seien $f$ und $g$ konkave, zweimal differenzierbare Funktionen. Welche Aussage ist korrekt?', '$f+g$ ist konkav.', [
+  { t: '$f\\cdot g$ ist konkav.', why: T`Gegenbeispiel: $f=g=-x$ (linear, also konkav), $fg=x^2$ ist konvex.` },
+  { t: '$f\\cdot g$ ist konvex.', why: T`Gegenbeispiel: $f=-x^2$, $g=1$: $fg=-x^2$ ist konkav.` },
+  { t: '$f\\circ g$ ist konkav.', why: T`Gegenbeispiel: $f(u)=-u$, $g(x)=-x^2$: $f(g(x))=x^2$ ist konvex.` },
+  { t: '$f+g$ ist konvex.', why: T`$(f+g)''=f''+g''\le0$, also konkav.` }],
+  T`<p>$(f+g)''=f''+g''\le0$. Summen konkaver Funktionen sind konkav. Für Produkte und Verkettungen gibt es keine allgemeine Regel ohne Zusatzannahmen.</p>`));
+real('3.6', 'HS2022 N A2 F8', () => MC(T`$f$ ist zweimal differenzierbar, $c<x_0<d$, $f''(x)\le0$ auf $(c,x_0)$ und $f''(x)\ge0$ auf $(x_0,d)$. Welche Aussage ist korrekt?`, '$f$ ist konkav auf $[c,x_0]$ und konvex auf $[x_0,d]$.', [
+  { t: 'Es existieren mindestens zwei Wendepunkte in $[c,d]$.', why: T`Garantiert ist nur einer, bei $x_0$.` },
+  { t: '$f$ ist konvex auf $[c,x_0]$ und konkav auf $[x_0,d]$.', why: T`Umgekehrt: $f''\le0$ heisst konkav.` },
+  { t: '$f$ ist streng konkav auf $[c,x_0]$ und streng konvex auf $[x_0,d]$.', why: T`Für „streng“ bräuchte man $f''<0$ bzw. $f''>0$. Mit $\le$ und $\ge$ könnte $f$ stückweise linear sein.` },
+  { t: '$f$ ist streng konvex auf $[c,x_0]$ und streng konkav auf $[x_0,d]$.', why: 'Richtung und „streng“ sind beide falsch.' }],
+  T`<p>$f''\le0$ ⇔ konkav, $f''\ge0$ ⇔ konvex. Ohne strikte Ungleichungen gibt es keine Aussage über „streng“.</p>`));
+real('3.6', 'HS2025 H A2 F6', () => MC(T`Sei $f:D_f\to\mathbb R$ streng monoton wachsend. Dann gilt:`, 'Keine der genannten Antworten ist korrekt.', [
+  { t: '$f$ ist unbeschränkt.', why: T`Gegenbeispiel: $\arctan(x)$ ist streng wachsend, aber beschränkt in $(-\frac\pi2,\frac\pi2)$.` },
+  { t: '$f$ ist streng konkav.', why: T`Gegenbeispiel: $e^x$ ist streng wachsend und konvex.` },
+  { t: '$f$ ist an jedem Punkt ihres Definitionsbereichs stetig.', why: T`Gegenbeispiel: $f(x)=x$ für $x<0$ und $f(x)=x+1$ für $x\ge0$ springt bei 0, ist aber streng wachsend.` }],
+  '<p>Strenge Monotonie sagt nichts über Beschränktheit, Krümmung oder Stetigkeit.</p>'));
+real('3.6', 'HS2025 H A2 F8', () => MC(T`Sei $f:(a,b)\to\mathbb R$ differenzierbar mit $f'(x)>2$ für alle $x\in(a,b)$. Welche Aussage ist im Allgemeinen <b>nicht</b> wahr?`, '$f$ ist konvex.', [
+  { t: '$f$ ist monoton wachsend.', why: T`Das ist wahr: $f'>0$.` },
+  { t: '$f$ hat keine Extrempunkte.', why: T`Das ist wahr: auf einem offenen Intervall bräuchte ein Extremum $f'=0$.` },
+  { t: '$f$ hat eine Umkehrfunktion.', why: 'Das ist wahr: streng monoton ⇒ injektiv.' }],
+  T`<p>Über $f''$ ist nichts bekannt. Gegenbeispiel: $f(x)=3x+\sin(x)$ hat $f'=3+\cos x\ge2$, aber wechselt die Krümmung.</p>`));
+
+// ----- 3.7 Extremwerte -----
+real('3.7', 'HS2021 H A2 F2', () => {
+  let n = 0; while (1000 * 1.1 ** n * 20000 < 500e6) n++; assert(n === 34, 'n=' + n);
+  return MC(T`Ein FinTech schätzt, dass jeder Kunde im Schnitt CHF 20'000 investiert. Die Kundenzahl steigt monatlich um 10%. Zu Beginn hat es 1'000 Kunden. Um Gewinn zu machen, muss es CHF 500 Mio. verwalten. Das Unternehmen macht Gewinne beginnend nach dem …`, '33. Monat', [
+    { t: '17. Monat', why: T`$1.1^{17}\approx5.1$, das ergibt erst ca. 101 Mio.` },
+    { t: '24. Monat', why: T`$1.1^{24}\approx9.8$, das ergibt ca. 197 Mio.` },
+    { t: '13. Monat', why: T`Bei linearem Wachstum (+100 Kunden pro Monat) käme man nie so schnell hin. Es braucht Faktor 25.` },
+    { t: '42. Monat', why: T`Zu spät: Schon $1.1^{34}\approx25.5$ reicht.` }],
+    T`<p>Nötig: $1000\cdot1.1^n\cdot20'000\ge500\,\text{Mio}$ ⇔ $1.1^n\ge25$ ⇔ $n\ge\frac{\ln25}{\ln1.1}\approx33.8$. Nach 33 Monaten reicht es noch nicht ganz, im 34. Monat ist die Schwelle erreicht: Gewinne ab nach dem 33. Monat.</p>`);
+});
+real('3.7', 'HS2023 H A2 F7', () => MC(T`Welche Bedingung ist hinreichend dafür, dass eine (genügend oft) differenzierbare Funktion $f$ bei $x_0\in(a,b)$ ein lokales Minimum hat?`, T`$f'(x_0)=f''(x_0)=f'''(x_0)=0$ und $f^{(4)}(x_0)>0$`, [
+  { t: T`$f''(x_0)\neq0$ und $f'''(x_0)=0$`, why: T`Es fehlt $f'(x_0)=0$. Ohne stationären Punkt kein Extremum.` },
+  { t: T`$f'(x_0)=f''(x_0)=f'''(x_0)=0$ und $f^{(8)}(x_0)<0$`, why: T`Über $f^{(4)}$ bis $f^{(7)}$ weiss man nichts. Und negativ würde ohnehin ein Maximum bedeuten.` },
+  { t: T`$f'(x_0)=f''(x_0)=0$ und $f'''(x_0)>0$`, why: T`Erste nichtverschwindende Ableitung ist ungerader Ordnung ⇒ Terrassenpunkt (wie $x^3$), kein Extremum.` },
+  { t: T`$f'(x_0)=f''(x_0)=f'''(x_0)=0$ und $f^{(8)}(x_0)>0$`, why: T`Es fehlt, dass $f^{(4)}$ bis $f^{(7)}$ null sind. Wäre z. B. $f^{(5)}\neq0$, wäre es ein Terrassenpunkt.` }],
+  T`<p>Regel: Ist $f^{(n)}(x_0)$ die erste nichtverschwindende Ableitung und $n$ gerade, dann Extremum: Minimum bei $f^{(n)}>0$, Maximum bei $f^{(n)}<0$. Hier $n=4$.</p>`));
+real('3.7', 'HS2024 N A2 F5', () => {
+  const f = (x) => (Math.abs(x) > 2 ? Math.log((x * x + 1) / 5) : 4 - x * x); assert(f(2.01) > 0 && f(1.99) > 0 && f(2) === 0 && f(-2.01) > 0, 'min');
+  return MC(T`Sei $f(x)=\ln\left(\frac{x^2+1}{5}\right)$ für $|x|>2$ und $f(x)=-x^2+4$ für $x\in[-2,2]$. Die Funktion $f$ hat …`, T`ein lokales Maximum in $x=0$ und globale Minima in $x=2$ und $x=-2$.`, [
+    { t: T`ein lokales Maximum in $x=-2$ und in $x=2$.`, why: T`$f(\pm2)=0$, und daneben ist $f$ auf beiden Seiten positiv. Das sind Minima.` },
+    { t: T`ein globales Minimum in $x=0$.`, why: T`$f(0)=4$ ist das Maximum der Parabel.` },
+    { t: T`ein lokales Minimum in $x=2$ und ein lokales Maximum in $x=-2$.`, why: T`$f$ ist gerade (symmetrisch), $x=\pm2$ verhalten sich gleich.` },
+    { t: 'kein lokales Maximum und kein lokales Minimum.', why: T`Bei $x=0$ liegt ein Maximum, bei $\pm2$ Minima.` }],
+    T`<p>$f$ ist gerade. Auf $[-2,2]$: Parabel mit Maximum $f(0)=4$ und $f(\pm2)=0$. Für $|x|>2$: $\frac{x^2+1}{5}>1$, also $f>0$ und wachsend in $|x|$. Damit ist $0$ der kleinste Wert, angenommen bei $\pm2$ (globale Minima, Knickstellen).</p>`);
+});
+real('3.7', 'HS2025 N A2 F8', () => MC(T`Sei $g:(0,3]\to\mathbb R$, $g(x)=\ln(x)+x^2+e^x$. Dann hat $g$ auf $(0,3]$ …`, T`ein Maximum bei $x_0=3$.`, [
+  { t: 'kein Maximum und kein Minimum.', why: T`$g$ ist streng wachsend, und $3$ gehört zum Definitionsbereich: dort liegt das Maximum.` },
+  { t: 'kein Maximum.', why: T`Der rechte Rand $3$ ist eingeschlossen, $g(3)$ ist der grösste Wert.` },
+  { t: T`ein Minimum bei $x_0=3$.`, why: T`$g$ wächst, also ist $g(3)$ das Maximum.` },
+  { t: 'mindestens ein Maximum und mindestens ein Minimum.', why: T`Für $x\to0^+$ geht $\ln x\to-\infty$. Ein Minimum gibt es nicht.` }],
+  T`<p>$g'(x)=\frac1x+2x+e^x>0$: streng wachsend. Maximum am eingeschlossenen rechten Rand $x=3$. Links: $g\to-\infty$, also kein Minimum (Intervall nicht kompakt).</p>`));
+real('3.7', 'HS2025 H A2 F6', () => MC(T`Sei $f:[1,10]\to\mathbb R$, $f(x)=e^{x^2}\cdot\ln(1+x^2)$. Auf $[1,10]$ hat $f$ …`, 'mindestens ein Maximum und mindestens ein Minimum.', [
+  { t: 'kein Maximum und kein Minimum.', why: T`$f$ ist stetig auf dem kompakten Intervall $[1,10]$. Nach Weierstrass existieren Max und Min.` },
+  { t: 'kein Maximum.', why: 'Weierstrass: stetig auf abgeschlossenem, beschränktem Intervall ⇒ Maximum existiert (bei $x=10$).' },
+  { t: T`ein Maximum im Punkt $x=1$.`, why: T`$f$ ist streng wachsend, bei $x=1$ liegt das Minimum.` },
+  { t: 'mindestens einen stationären Punkt.', why: T`$f'>0$ auf $[1,10]$, beide Faktoren sind positiv und wachsend.` }],
+  T`<p>Beide Faktoren sind positiv und wachsend, also ist $f$ streng wachsend: Minimum bei $1$, Maximum bei $10$, kein stationärer Punkt.</p>`));
+
+// ----- 3.8 Differential -----
+real('3.8', 'HS2023 H A2 F3', () => {
+  const P = (i) => 50 * (1 - Math.exp(-i / 10)), dP = 5 * Math.exp(-2) * -3; assert(near(dP, -2.03, 0.005) && near(dnum(P, 20), 5 * Math.exp(-2), 1e-6), 'dP');
+  return NUM(T`Sei $P(i)=50\left(1-e^{-i/10}\right)$ der Output bei Input $i$. Wie gross ist die mit dem Differential <b>approximierte</b> Outputänderung, wenn der Input von 20 auf 17 fällt? (2 Nachkommastellen)`, dP,
+    T`<p>$P'(i)=50\cdot\frac{1}{10}e^{-i/10}=5e^{-i/10}$. $dP=P'(20)\cdot\Delta i=5e^{-2}\cdot(-3)\approx0.6767\cdot(-3)\approx-2.03$.</p>`,
+    { abs: 0.006, mist: [{ v: 2.03, why: 'Vorzeichen: Der Input fällt, $\\Delta i=-3$.' }, { v: -2.37, why: 'Das ist die exakte Änderung $P(17)-P(20)$, gefragt war die Approximation $dP$.' }, { v: -6.77, why: 'Du hast $P\'(20)$ mit 10 statt mit $-3$ multipliziert oder den Faktor $\\frac1{10}$ vergessen.' }] });
+});
+real('3.8', 'HS2023 N A2 F3', () => {
+  const P = (i) => 30 * (1 - Math.exp(-i / 10)), dP = 3 * Math.exp(-1.6) * 8, DP = P(24) - P(16), e = Math.abs(dP - DP) / Math.abs(DP) * 100; assert(near(e, 45.27, 0.05), 'e=' + e);
+  return MC(T`Sei $P(i)=30\left(1-e^{-i/10}\right)$. Der Input steigt von 16 auf 24. Wie gross ist der Betrag des relativen Approximationsfehlers $\left|\frac{dP-\Delta P}{\Delta P}\right|$?`, '45.27%', [
+    { t: '31.16%', why: T`Das ist $\left|\frac{dP-\Delta P}{dP}\right|$: Du hast durch $dP$ statt durch die exakte Änderung $\Delta P$ geteilt.` },
+    { t: '33.54%', why: T`Prüfe: $dP=3e^{-1.6}\cdot8\approx4.845$, $\Delta P=P(24)-P(16)\approx3.336$.` },
+    { t: '12.24%', why: T`Vermutlich $P'$ an der falschen Stelle ausgewertet. Das Differential nimmt die Ableitung beim Startwert 16.` }],
+    T`<p>$dP=P'(16)\cdot8=3e^{-1.6}\cdot8\approx4.845$. $\Delta P=30(e^{-1.6}-e^{-2.4})\approx3.336$. Fehler: $\frac{4.845-3.336}{3.336}\approx45.27\%$.</p>`);
+});
+real('3.8', 'HS2020 N A2 F9', () => MC(T`Seien $f,h$ differenzierbar. Für $x>0$ sei $F(x)=h\left(-x^2f(\sqrt x)\right)$. Das Differential von $F$ ist:`, T`$dF=-h'\left(-x^2f(\sqrt x)\right)\left(2xf(\sqrt x)+\frac{x^{1.5}}{2}f'(\sqrt x)\right)dx$`, [
+  { t: T`$dF=h'\left(-2xf(\sqrt x)-x^2f'(\sqrt x)\right)dx$`, why: T`$h'$ muss an der Stelle $-x^2f(\sqrt x)$ ausgewertet werden, und die innere Ableitung von $\sqrt x$ ($\frac1{2\sqrt x}$) fehlt.` },
+  { t: T`$dF=h'\left(-x^2f(\sqrt x)\right)\left(-2xf(\sqrt x)\right)dx$`, why: T`Produktregel unvollständig: Der Term mit $f'(\sqrt x)$ fehlt.` },
+  { t: T`$dF=h'\left(-x^2f(\sqrt x)\right)\left(-2xf(\sqrt x)+x^2f'(\sqrt x)\frac{1}{2\sqrt x}\right)dx$`, why: T`Vorzeichen: $\frac{d}{dx}(-x^2f(\sqrt x))=-2xf-x^2f'\frac1{2\sqrt x}$, beide Terme negativ.` }],
+  T`<p>Kettenregel und Produktregel: $F'=h'(\cdot)\cdot\left(-2xf(\sqrt x)-x^2f'(\sqrt x)\frac{1}{2\sqrt x}\right)$, und $\frac{x^2}{2\sqrt x}=\frac{x^{1.5}}2$.</p>`));
+
+// ---------- Serien 4–6: Taylor, zwei Variablen, Lagrange, Homogenität, Wahrscheinlichkeit ----------
+const binP = (n, p, k) => { let c = 1; for (let i = 0; i < k; i++) c = c * (n - i) / (i + 1); return c * p ** k * (1 - p) ** (n - k); };
+
+// ----- 4.1 Taylor-Polynom -----
+real('4.1', 'HS2022 N A2 F4', () => {
+  const v = 1 + 0.5 + 0.25 + 0.125; assert(v === 15 / 8, 'P3');
+  return MC(T`Sei $P_3$ das Taylor-Polynom dritter Ordnung von $f(x)=\frac{1}{1-x}$ in $x_0=0$. Es gilt:`, T`$P_3(0.5)=\frac{15}{8}$`, [
+    { t: T`$P_3(0.5)=\frac58$`, why: T`Vorzeichen: $f^{(k)}(0)=k!$, alle Koeffizienten sind $+1$: $1+x+x^2+x^3$.` },
+    { t: T`$P_3(0.5)=\frac{15}{16}$`, why: T`Du hast vermutlich durch $1-x$ falsch abgeleitet oder einen Term halbiert. $1+0.5+0.25+0.125=1.875$.` },
+    { t: T`$P_3(0.5)=1.64583$`, why: T`Das ist $1+0.5+\frac{0.25}{2}+\frac{0.125}{6}$: Du hast durch $k!$ geteilt, obwohl $f^{(k)}(0)=k!$ das schon kürzt.` },
+    { t: T`$P_3(0.5)=\frac85$`, why: T`Prüfe: $P_3(x)=1+x+x^2+x^3$.` }],
+    T`<p>$f^{(k)}(x)=\frac{k!}{(1-x)^{k+1}}$, also $f^{(k)}(0)=k!$ und $\frac{f^{(k)}(0)}{k!}=1$. $P_3(x)=1+x+x^2+x^3$ (geometrische Reihe). $P_3(0.5)=1.875=\frac{15}8$ (exakt wäre $f(0.5)=2$).</p>`);
+});
+real('4.1', 'HS2024 N A2 F7', () => MC(T`Das Taylor-Polynom dritter Ordnung von $f(x)=x\,e^x$ in $x_0=0$ ist`, T`$x+x^2+\frac12x^3$`, [
+  { t: T`$x+x^2+x^3$`, why: T`$f'''(0)=3$, geteilt durch $3!=6$ gibt $\frac12$, nicht 1.` },
+  { t: T`$x-x^2+x^3$`, why: T`Vorzeichen: $f''(x)=(x+2)e^x$, also $f''(0)=2>0$.` },
+  { t: T`$x-x^2$`, why: T`Vorzeichen falsch, und der kubische Term fehlt.` },
+  { t: 'Keine der Antworten ist wahr.', why: T`Doch: $x\cdot(1+x+\frac{x^2}2)=x+x^2+\frac{x^3}2$.` }],
+  T`<p>Trick: $e^x\approx1+x+\frac{x^2}{2}$, mal $x$: $x+x^2+\frac{x^3}{2}$. Oder: $f^{(k)}(x)=(x+k)e^x$, also $f^{(k)}(0)=k$: $\frac11x+\frac22x^2+\frac36x^3$.</p>`));
+real('4.1', 'HS2025 H A2 F4', () => {
+  const f = (x) => Math.log(Math.sqrt(1 + x)), P = (x) => 0.5 * Math.log(2) + (x - 1) / 4 - (x - 1) ** 2 / 16 + (x - 1) ** 3 / 48; assert(Math.abs(f(1.1) - P(1.1)) < 1e-5, 'P3');
+  return MC(T`Das Taylor-Polynom dritter Ordnung von $f(x)=\ln\left(\sqrt{1+x}\right)$ an der Stelle $x_0=1$ ist`, T`$\frac12\ln2+\frac14(x-1)-\frac1{16}(x-1)^2+\frac1{48}(x-1)^3$`, [
+    { t: T`$\frac12(x-1)-\frac14(x-1)^2+\frac1{16}(x-1)^3$`, why: T`Der konstante Term $f(1)=\frac12\ln2$ fehlt, und die Koeffizienten passen nicht.` },
+    { t: T`$\frac12\ln2+\frac18(x-1)-\frac1{16}(x-1)^2-\frac1{32}(x-1)^3$`, why: T`$f'(1)=\frac{1}{2(1+1)}=\frac14$, nicht $\frac18$.` },
+    { t: T`$\frac1{16}(x-1)^3$`, why: 'Es fehlen die Terme nullter bis zweiter Ordnung.' },
+    { t: 'Keine der Antworten ist korrekt.', why: 'Doch, siehe Lösung.' }],
+    T`<p>Vereinfachen: $f(x)=\frac12\ln(1+x)$. Ableitungen: $f'=\frac{1}{2(1+x)}$, $f''=-\frac{1}{2(1+x)^2}$, $f'''=\frac{1}{(1+x)^3}$. Bei $x_0=1$: $\frac14$, $-\frac18$, $\frac18$. Koeffizienten: $\frac14$, $-\frac1{16}$, $\frac1{48}$.</p>`);
+});
+real('4.1', 'HS2025 N A2 F4', () => {
+  const f = (x) => Math.sin(1 + x * x), s = Math.sin(2), c = Math.cos(2), P = (x) => s + 2 * c * (x - 1) + (c - 2 * s) * (x - 1) ** 2; assert(Math.abs(f(1.01) - P(1.01)) < 1e-5, 'P2');
+  return MC(T`Das Taylor-Polynom zweiter Ordnung von $f(x)=\sin(1+x^2)$ bei $x_0=1$ lautet:`, T`$\sin2+2\cos2\,(x-1)+(\cos2-2\sin2)(x-1)^2$`, [
+    { t: T`$\sin2+2\sin2\,(x-1)+3\sin2\,(x-1)^2$`, why: T`Die Ableitung von $\sin$ ist $\cos$: $f'(1)=2\cos2$.` },
+    { t: T`$\cos2+\sin2\,(x-2)+2\cos2\,(x-2)^2$`, why: T`Entwicklungsstelle ist $x_0=1$, nicht 2. Und $f(1)=\sin2$.` },
+    { t: T`$\sin2+\cos2\,(x-1)^2$`, why: 'Der lineare Term fehlt, und der quadratische ist unvollständig.' }],
+    T`<p>$f'(x)=2x\cos(1+x^2)$, $f''(x)=2\cos(1+x^2)-4x^2\sin(1+x^2)$. Bei $x=1$: $f=\sin2$, $f'=2\cos2$, $\frac{f''}{2}=\cos2-2\sin2$.</p>`);
+});
+real('4.1', 'HS2024 H A2 F6', () => MC(T`$f$ ist $n$-mal differenzierbar auf $(a,b)$, $x_0\in(a,b)$, mit $f'(x_0)=\dots=f^{(n-1)}(x_0)=0$ und $f^{(n)}(x_0)<0$, wobei $n\ge2$ gerade ist. Sei $P_n$ das $n$-te Taylor-Polynom von $f$ in $x_0$. Was ist wahr?`, T`$x_0$ ist ein lokales Maximum von $P_n$.`, [
+  { t: T`$x_0$ ist ein Sattelpunkt von $P_n$.`, why: T`Ein Terrassenpunkt entsteht bei ungeradem $n$. Hier ist $n$ gerade.` },
+  { t: T`$x_0$ ist ein lokales Minimum von $P_n$.`, why: T`$f^{(n)}(x_0)<0$ ⇒ nach unten geöffnet ⇒ Maximum.` },
+  { t: 'Man kann nicht sagen, ob $x_0$ ein Extrem- oder Sattelpunkt ist.', why: T`Doch: $P_n(x)=f(x_0)+\frac{f^{(n)}(x_0)}{n!}(x-x_0)^n$, das ist eindeutig bestimmt.` }],
+  T`<p>Alle Zwischenterme verschwinden: $P_n(x)=f(x_0)+\frac{f^{(n)}(x_0)}{n!}(x-x_0)^n$. Mit $n$ gerade ist $(x-x_0)^n\ge0$, mit negativem Koeffizienten also $P_n(x)\le P_n(x_0)$: Maximum.</p>`));
+
+// ----- 4.4 Niveaulinien -----
+real('4.4', 'HS2019 H A2 F6', () => MC(T`Sei $f(x,y)=10\,x^\alpha y^{1-\alpha}$ auf $\mathbb R^2_{++}$ mit $\alpha\in(0,1)$. Die Steigung der Tangente an die Niveaulinie im Punkt $(1,1)$ ist $-0.5$. Dann gilt:`, T`$\alpha=\frac13$`, [
+  { t: T`$\alpha=\frac16$`, why: T`Bei $\alpha=\frac16$ wäre die Steigung $-\frac{1/6}{5/6}=-\frac15$.` },
+  { t: T`$\alpha=\frac12$`, why: T`Bei $\alpha=\frac12$ wäre die Steigung $-1$.` },
+  { t: T`$\alpha=\frac23$`, why: T`Bei $\alpha=\frac23$ wäre die Steigung $-2$: Kehrwert verwechselt.` }],
+  T`<p>$\frac{dy}{dx}=-\frac{f_x}{f_y}=-\frac{\alpha\,y}{(1-\alpha)\,x}$. Bei $(1,1)$: $-\frac{\alpha}{1-\alpha}=-\frac12$ ⇒ $2\alpha=1-\alpha$ ⇒ $\alpha=\frac13$.</p>`));
+real('4.4', 'HS2019 N A2 F6', () => MC(T`Sei $f(x,y)=\ln(xy+\alpha)$ auf $\mathbb R^2_{++}$ mit $\alpha\in(0,1)$. Die Steigung der Tangente an die Niveaulinie im Punkt $(1,1)$ beträgt $-1$. Dann gilt:`, T`Alle Werte $\alpha$ erfüllen die Bedingung.`, [
+  { t: T`$\alpha=0$`, why: T`$0$ liegt nicht in $(0,1)$, und $\alpha$ kürzt sich ohnehin weg.` },
+  { t: T`$\alpha=1$`, why: T`$1$ liegt nicht in $(0,1)$, und die Steigung hängt nicht von $\alpha$ ab.` },
+  { t: T`Kein Wert $\alpha$ erfüllt die Bedingung.`, why: T`Die Steigung ist $-\frac yx=-1$ für jedes $\alpha$.` }],
+  T`<p>$f_x=\frac{y}{xy+\alpha}$, $f_y=\frac{x}{xy+\alpha}$. $\frac{dy}{dx}=-\frac{f_x}{f_y}=-\frac yx$. Bei $(1,1)$ immer $-1$, unabhängig von $\alpha$.</p>`));
+real('4.4', 'HS2020 N A2 F6', () => {
+  const a = 1, y = 1, s = (y + a) / (1 - y - a); assert(s === -2, 's');
+  return MC(T`Sei $f(x,y)=(y+a)\,e^{3-y-x}$ und $b\in\mathbb R$. Für welches $a$ ist die Steigung der Tangente an die Niveaulinie im Punkt $(b,1)$ gleich $-2$?`, '$a=1$', [
+    { t: '$a=-1$', why: T`Dann wäre $f\equiv0$ entlang $y=1$, und $f_x(b,1)=0$: Steigung 0.` },
+    { t: '$a=2b-1$', why: T`Die Steigung hängt nicht von $x$ (also nicht von $b$) ab, weil sich $e^{3-y-x}$ wegkürzt.` },
+    { t: T`$a\in\mathbb R$ beliebig`, why: T`Die Steigung ist $\frac{1+a}{-a}$, das hängt von $a$ ab.` },
+    { t: T`Es gibt kein solches $a$.`, why: T`Doch: $\frac{1+a}{-a}=-2$ ⇒ $a=1$.` }],
+    T`<p>$f_x=-(y+a)e^{3-y-x}$, $f_y=(1-y-a)e^{3-y-x}$. $\frac{dy}{dx}=-\frac{f_x}{f_y}=\frac{y+a}{1-y-a}$. Bei $y=1$: $\frac{1+a}{-a}=-2$ ⇒ $1+a=2a$ ⇒ $a=1$.</p>`);
+});
+real('4.4', 'HS2025 H A2 F5', () => MC(T`Sei $u(x,y)=a\,x^\alpha y^\beta$ mit positiven Konstanten $a,\alpha,\beta$ und $\alpha+\beta=1$. Wie gross ist $\left|\frac{dy}{dx}\right|$ der Niveaulinie $u=100$ im Punkt $(1,1)$?`, T`$\frac{\alpha}{\beta}$`, [
+  { t: T`$\frac{\beta}{\alpha^2}$`, why: T`Bei $(1,1)$ fallen alle $x$- und $y$-Potenzen weg: $\frac{\alpha}{\beta}$.` },
+  { t: T`$\frac{\beta}{\alpha}$`, why: T`Kehrwert: $\left|\frac{dy}{dx}\right|=\frac{u_x}{u_y}=\frac{\alpha y}{\beta x}$.` },
+  { t: '$16$', why: 'Der Niveauwert 100 und $a$ kürzen sich weg.' }],
+  T`<p>$\frac{dy}{dx}=-\frac{u_x}{u_y}=-\frac{a\alpha x^{\alpha-1}y^\beta}{a\beta x^\alpha y^{\beta-1}}=-\frac{\alpha y}{\beta x}$. Bei $(1,1)$: Betrag $\frac\alpha\beta$.</p>`));
+real('4.4', 'HS2025 N A2 F5', () => {
+  const e2 = Math.exp(2), s = -(3 + e2) / (1 + e2); assert(s < 0, 's');
+  return MC(T`Sei $f(x,y)=x^3y+e^{x+y}$. Die Steigung $\frac{dy}{dx}$ der Niveaulinie von $f$ im Punkt $(1,1)$ beträgt:`, T`$-\frac{3+e^2}{1+e^2}$`, [
+    { t: T`$\frac{1}{1+e}$`, why: T`Bei $(1,1)$ ist $e^{x+y}=e^2$, nicht $e$. Und das Vorzeichen fehlt.` },
+    { t: T`$\frac{3+e^2}{1+e}$`, why: T`Minuszeichen vergessen, und im Nenner muss $e^2$ stehen.` },
+    { t: T`$-\frac{e}{1+e}$`, why: T`$f_x=3x^2y+e^{x+y}=3+e^2$, der Term $3$ fehlt.` },
+    { t: T`$\frac{2e}{1+e}$`, why: T`Prüfe $f_x$ und $f_y$ bei $(1,1)$: $3+e^2$ und $1+e^2$.` }],
+    T`<p>$f_x=3x^2y+e^{x+y}=3+e^2$, $f_y=x^3+e^{x+y}=1+e^2$. $\frac{dy}{dx}=-\frac{f_x}{f_y}=-\frac{3+e^2}{1+e^2}$.</p>`);
+});
+
+// ----- 4.5 Partielle Ableitungen -----
+real('4.5', 'HS2021 H A2 F5', () => {
+  const x = Math.sqrt(Math.PI / 2); assert(Math.abs(x * Math.cos(x * x)) < 1e-12, 'fx');
+  return MC(T`Sei $f(x,y)=\frac12\sin(x^2+y^2)$. Die partiellen Ableitungen in $(x_0,y_0)=\left(\sqrt{\pi/2},0\right)$ sind:`, T`$f_x=0$ und $f_y=0$`, [
+    { t: T`$f_x=\frac\pi2$ und $f_y=0$`, why: T`$f_x=x\cos(x^2+y^2)$, und $\cos\frac\pi2=0$.` },
+    { t: T`$f_x=\sqrt{\pi/2}$ und $f_y=0$`, why: T`Der Faktor $\cos(x^2+y^2)=\cos\frac\pi2=0$ wurde vergessen.` },
+    { t: T`$f_x=\sqrt{\pi/2}\,\sin\frac\pi2$ und $f_y=\sin\sqrt\pi$`, why: T`Ableitung von $\sin$ ist $\cos$, nicht $\sin$.` }],
+    T`<p>$f_x=\frac12\cos(x^2+y^2)\cdot2x=x\cos(x^2+y^2)$, $f_y=y\cos(x^2+y^2)$. Bei $x^2+y^2=\frac\pi2$: $\cos\frac\pi2=0$, also beide 0.</p>`);
+});
+real('4.5', 'HS2021 N A2 F5', () => {
+  const x = Math.sqrt(Math.PI), fx = x / Math.cos(x * x) ** 2; assert(near(fx, x, 1e-9), 'fx');
+  return MC(T`Sei $f(x,y)=\frac12\tan(x^2+y^2)$. Die partiellen Ableitungen in $(x_0,y_0)=(\sqrt\pi,0)$ sind:`, T`$f_x=\sqrt\pi$ und $f_y=0$`, [
+    { t: T`$f_x=\sqrt\pi\tan(\sqrt\pi)$ und $f_y=0$`, why: T`$(\tan u)'=\frac{1}{\cos^2u}$, nicht $\tan u$.` },
+    { t: T`$f_x=\pi$ und $f_y=0$`, why: T`Innere Ableitung ist $2x=2\sqrt\pi$, mal $\frac12$ gibt $\sqrt\pi$.` },
+    { t: T`$f_x=-\sqrt\pi$ und $f_y=\tan(\sqrt\pi)$`, why: T`$\cos^2\pi=1$ (Quadrat, positiv), und $f_y$ enthält den Faktor $y=0$.` }],
+    T`<p>$f_x=\frac12\cdot\frac{2x}{\cos^2(x^2+y^2)}=\frac{x}{\cos^2(x^2+y^2)}$. Bei $x^2+y^2=\pi$: $\cos^2\pi=1$, also $f_x=\sqrt\pi$. $f_y=\frac{y}{\cos^2(\cdot)}=0$.</p>`);
+});
+real('4.5', 'HS2022 H A2 F5', () => MC(T`Sei $f(x,y)=\cos(x^2+y^2+2xy)$. Die partiellen Ableitungen in $\left(\sqrt{\pi/2},\sqrt{\pi/2}\right)$ sind:`, T`$f_x=0$ und $f_y=0$`, [
+  { t: T`$f_x=4\sqrt{\pi/2}$ und $f_y=0$`, why: T`$f$ ist symmetrisch in $x$ und $y$, also $f_x=f_y$. Und $\sin(2\pi)=0$.` },
+  { t: T`$f_x=0$ und $f_y=4\sqrt{\pi/2}$`, why: T`Symmetrie: $f_x=f_y$. Beide enthalten $\sin(2\pi)=0$.` },
+  { t: T`$f_x=4\sqrt{\pi/2}$ und $f_y=4\sqrt{\pi/2}$`, why: T`Der Faktor $-\sin\left((x+y)^2\right)=-\sin(2\pi)=0$ fehlt.` }],
+  T`<p>$x^2+y^2+2xy=(x+y)^2$. $f_x=f_y=-\sin\left((x+y)^2\right)\cdot2(x+y)$. Mit $x+y=2\sqrt{\pi/2}$ ist $(x+y)^2=2\pi$ und $\sin2\pi=0$.</p>`));
+real('4.5', 'HS2022 N A2 F5', () => MC(T`Sei $f(x,y)=e^{6x^2-12xy+6y^2}\ln(x-y)$. Die partiellen Ableitungen in $(3,2)$ sind:`, T`$f_x=e^6$ und $f_y=-e^6$`, [
+  { t: T`$f_x=0$ und $f_y=0$`, why: T`$\ln(1)=0$ macht nur den ersten Produktregel-Term null. Der zweite, $e^6\cdot\frac1{x-y}$, bleibt.` },
+  { t: T`$f_x=0$ und $f_y=-13e^6$`, why: T`Es gilt $f_y=-f_x$, weil $f$ nur von $x-y$ abhängt.` },
+  { t: T`$f_x=13e^6$ und $f_y=-13e^6$`, why: T`Der Term $12(x-y)e^6\ln(x-y)$ ist 0, weil $\ln1=0$.` },
+  { t: T`$f_x=13e^6$ und $f_y=0$`, why: T`$f$ hängt nur von $u=x-y$ ab, also $f_y=-f_x$.` }],
+  T`<p>$6x^2-12xy+6y^2=6(x-y)^2$. Mit $u=x-y$: $f=e^{6u^2}\ln u$, $\frac{df}{du}=12u\,e^{6u^2}\ln u+\frac{e^{6u^2}}{u}$. Bei $u=1$: $0+e^6$. Also $f_x=e^6$, $f_y=-e^6$.</p>`));
+
+// ----- 5.1 Implizite Funktionen -----
+real('5.1', 'HS2020 H A2 F6', () => {
+  const K = 16, A = 16; assert(near(4 * K ** 0.25 * A ** 0.75, 64, 1e-9), 'P');
+  return MC(T`$P(K,A)=4K^{0.25}A^{0.75}$. Für welchen Punkt auf der Isoquante $P=64$ ist die technische Substitutionsrate $\frac{dA}{dK}=-\frac13$?`, '$(K_0,A_0)=(16,16)$', [
+    { t: T`$(8\sqrt2,\,8)$`, why: T`Die TRS ist $-\frac{A}{3K}$, also muss $A=K$ gelten.` },
+    { t: '$(8,16)$', why: T`Hier ist $A=2K$, TRS $=-\frac23$. Und $P=4\cdot8^{0.25}16^{0.75}\approx38$.` },
+    { t: '$(32,32)$', why: T`TRS stimmt ($A=K$), aber $P(32,32)=128\neq64$.` },
+    { t: T`$(4,4\sqrt2)$`, why: T`TRS wäre $-\frac{\sqrt2}{3}$, und $P$ liegt nicht auf 64.` }],
+    T`<p>$\frac{dA}{dK}=-\frac{P_K}{P_A}=-\frac{0.25\,A}{0.75\,K}=-\frac{A}{3K}=-\frac13$ ⇒ $A=K$. Einsetzen: $4K=64$ ⇒ $K=A=16$.</p>`);
+});
+real('5.1', 'HS2021 H A2 F6', () => MC(T`$U(c_1,c_2)=c_1^{0.25}c_2^{0.75}$. Das Bündel $(c_1^\star,c_2^\star)$ hat Nutzen 1, und dort ist $\frac{dc_2}{dc_1}=-\frac13$. Es gilt:`, '$(c_1^\\star,c_2^\\star)=(1,1)$', [
+  { t: '$(8,\\,0.5)$', why: T`Grenzrate $-\frac{c_2}{3c_1}=-\frac{0.5}{24}$, viel zu flach.` },
+  { t: '$(64,\\,0.25)$', why: T`Nutzen wäre $64^{0.25}\cdot0.25^{0.75}=1$, aber die Grenzrate ist $-\frac{0.25}{192}$.` },
+  { t: '$(1,2)$', why: T`Grenzrate $-\frac23$, und der Nutzen ist $2^{0.75}\neq1$.` },
+  { t: '$(2,2)$', why: T`Grenzrate stimmt, aber der Nutzen ist 2, nicht 1.` }],
+  T`<p>$\frac{dc_2}{dc_1}=-\frac{U_1}{U_2}=-\frac{0.25\,c_2}{0.75\,c_1}=-\frac{c_2}{3c_1}=-\frac13$ ⇒ $c_1=c_2$. Nutzen $c_1^{0.25}c_1^{0.75}=c_1=1$.</p>`));
+real('5.1', 'HS2021 N A2 F6', () => MC(T`Die Steigung der Niveaulinie von $f(x,y)=x^2y+3xy^2-3x^2+y$ im Punkt $(1,1)$ ist`, T`$\frac18$`, [
+  { t: T`$-\frac18$`, why: T`$f_x(1,1)=2+3-6=-1<0$. Mit $-\frac{f_x}{f_y}$ wird es positiv.` },
+  { t: T`$\frac14$`, why: T`$f_y=x^2+6xy+1=8$ bei $(1,1)$, nicht 4.` },
+  { t: T`$-\frac1{16}$`, why: T`Prüfe $f_x=2xy+3y^2-6x$ und $f_y=x^2+6xy+1$.` }],
+  T`<p>$f_x=2xy+3y^2-6x=-1$, $f_y=x^2+6xy+1=8$. $\frac{dy}{dx}=-\frac{f_x}{f_y}=\frac18$.</p>`));
+real('5.1', 'HS2022 N A2 F6', () => {
+  const mrs = (2 / 16) / (3 / 81), d = mrs * 2 / 9; assert(near(d, 0.75, 1e-12), 'd');
+  return MC(T`Nutzenfunktion $u(c_1,c_2)=\left(\frac2{c_1}+\frac3{c_2}\right)^{-1}$. Maximilian konsumiert $(4,9)$. Um wie viele Einheiten muss er (näherungsweise, über die Grenzrate) $c_2$ erhöhen, wenn er $c_1$ um $\frac29$ reduziert und den Nutzen halten will?`, T`$\frac34$`, [
+    { t: T`$\frac13$`, why: T`Grenzrate ist $\frac{u_1}{u_2}=\frac{2/c_1^2}{3/c_2^2}=\frac{2\cdot81}{3\cdot16}=3.375$. Mal $\frac29$ gibt $0.75$.` },
+    { t: T`$\frac12$`, why: T`Prüfe die Grenzrate: $\frac{2/16}{3/81}=3.375$.` },
+    { t: '$1$', why: T`$3.375\cdot\frac29=0.75$.` },
+    { t: T`$\frac65$`, why: T`Kehrwert der Grenzrate verwendet? Richtig ist $\frac{u_1}{u_2}$.` }],
+    T`<p>$u_1=\frac{2/c_1^2}{(\dots)^2}$, $u_2=\frac{3/c_2^2}{(\dots)^2}$. $\left|\frac{dc_2}{dc_1}\right|=\frac{u_1}{u_2}=\frac{2c_2^2}{3c_1^2}=\frac{2\cdot81}{3\cdot16}=\frac{27}8$. $\Delta c_2\approx\frac{27}8\cdot\frac29=\frac34$.</p>`);
+});
+
+// ----- 5.4 Lagrange -----
+real('5.4', 'HS2023 H A2 F10', () => MC(T`Unter der Nebenbedingung $(x+3)^2+y^2=16$ ist $f(x,y)=2x$ maximal im Punkt`, '$P=(1,0)$', [
+  { t: '$P=(-3,4)$', why: T`Dort ist $x=-3$, $f=-6$. Das ist der oberste Kreispunkt, nicht der rechteste.` },
+  { t: '$P=(2,0)$', why: T`$(2+3)^2=25\neq16$, der Punkt liegt nicht auf dem Kreis.` },
+  { t: '$P=(7,0)$', why: T`Mittelpunkt ist $(-3,0)$, nicht $(3,0)$. Rechtester Punkt: $-3+4=1$.` },
+  { t: 'Keiner der Punkte.', why: T`Doch: $(1,0)$.` }],
+  T`<p>Kreis um $(-3,0)$ mit Radius 4. $2x$ ist maximal am rechtesten Punkt $x=-3+4=1$, $y=0$. (Lagrange: $2=2\lambda(x+3)$, $0=2\lambda y$ ⇒ $y=0$.)</p>`));
+real('5.4', 'HS2023 N A2 F9', () => MC(T`Unter der Nebenbedingung $\frac{x^2}9+\frac{y^2}4=1$ ist $f(x,y)=-4x$ maximal im Punkt`, '$P=(-3,0)$', [
+  { t: '$P=(3,0)$', why: T`Dort ist $f=-12$, das Minimum. Wegen des Minus will man $x$ möglichst klein.` },
+  { t: '$P=(3,2)$', why: T`$\frac99+\frac44=2\neq1$, nicht auf der Ellipse.` },
+  { t: '$P=(0,2)$', why: T`$f=0$, aber bei $(-3,0)$ ist $f=12$.` },
+  { t: '$P=(-3,-2)$', why: 'Nicht auf der Ellipse.' }],
+  T`<p>$-4x$ ist maximal, wenn $x$ minimal ist. Auf der Ellipse ist $x\in[-3,3]$, Minimum bei $(-3,0)$, $f=12$.</p>`));
+real('5.4', 'HS2023 H A2 F4', () => {
+  const a = 2, b = a * 1 + 4, lam = 1 / 4; assert(near(1 / 1, lam * 2 * a * 1, 1e-12) && near(2 / 2, lam * 2 * 2, 1e-12) && b === 6, 'L');
+  return MC(T`Nutzen $u(c_1,c_2)=\ln c_1+2\ln c_2$, Budgetrestriktion $a\,c_1^2+c_2^2=b$. Für welche $(a,b)$ maximiert $(c_1^\star,c_2^\star)=(1,2)$ den Nutzen?`, '$(a,b)=(2,6)$', [
+    { t: '$(a,b)=(1,3)$', why: T`$(1,2)$ liegt dann nicht einmal auf der Restriktion: $1+4=5\neq3$.` },
+    { t: '$(a,b)=(2,1)$', why: T`$(1,2)$ müsste die Restriktion erfüllen: $2+4=6$, nicht 1.` },
+    { t: '$(a,b)=(0.125,\\,0.375)$', why: T`Restriktion: $0.125+4\neq0.375$.` },
+    { t: '$(a,b)=(3,1)$', why: 'Restriktion und Lagrange-Bedingung beide verletzt.' }],
+    T`<p>Lagrange: $\frac1{c_1}=\lambda\,2ac_1$, $\frac2{c_2}=\lambda\,2c_2$. Bei $(1,2)$: zweite Gleichung $1=4\lambda$ ⇒ $\lambda=\frac14$; erste $1=\frac a2$ ⇒ $a=2$. Restriktion: $b=2\cdot1+4=6$.</p>`);
+});
+
+// ----- 6.1 Totales Differential -----
+real('6.1', 'HS2022 N A2 F6', () => MC(T`Sei $f(x,y)=\sin(x+y)$. Mit $dx=1$ und $dy=1$ ist das totale Differential von $f$ in $(x_0,y_0)$:`, T`$df=2\cos x_0\cos y_0-2\sin x_0\sin y_0$`, [
+  { t: T`$df=\cos^2x_0-\sin^2y_0$`, why: T`$df=f_x\,dx+f_y\,dy=2\cos(x_0+y_0)$, und $\cos(a+b)=\cos a\cos b-\sin a\sin b$.` },
+  { t: T`$df=\cos x_0\cos y_0+\sin x_0\sin y_0$`, why: T`Das ist $\cos(x_0-y_0)$, und der Faktor 2 fehlt.` },
+  { t: T`$df=\cos^2x_0\sin y_0+\sin^2x_0\cos y_0$`, why: 'Keine Ableitungsregel liefert diese Form.' },
+  { t: T`$df=\cos^2x_0+\sin^2y_0$`, why: T`Prüfe: $f_x=f_y=\cos(x+y)$.` }],
+  T`<p>$f_x=f_y=\cos(x+y)$, also $df=\cos(x_0+y_0)(dx+dy)=2\cos(x_0+y_0)=2\cos x_0\cos y_0-2\sin x_0\sin y_0$.</p>`));
+
+// ----- 6.3 Homogene Funktionen -----
+real('6.3', 'HS2020 H A2 F8', () => MC(T`Gegeben ist $f(x,y)=\frac{x^{2a}y^b}{x^3+y^3}-\frac{1}{x^3y^{3b}}+xy^{2+3b}$ für $x,y>0$. Für welche $a,b$ gilt $x f_x+y f_y=0$ für alle $x,y>0$?`, '$a=2$ und $b=-1$', [
+  { t: '$a=1$ und $b=1$', why: T`Dann wäre $xy^{5}$ homogen vom Grad 6, nicht 0.` },
+  { t: '$a=1$ und $b=-1$', why: T`Der erste Term hätte Grad $2-1-3=-2\neq0$.` },
+  { t: '$a=3$ und $b=-2$', why: T`Der dritte Term $xy^{-4}$ hätte Grad $-3\neq0$.` },
+  { t: 'Es gibt keine solchen Werte.', why: 'Doch: Alle drei Terme werden mit $a=2$, $b=-1$ homogen vom Grad 0.' }],
+  T`<p>Euler: $xf_x+yf_y=r\cdot f$ ⇔ $f$ homogen vom Grad $r$. Gesucht: Grad 0. Grade: $2a+b-3$, $-(3+3b)$, $3+3b$. ⇒ $b=-1$ und $2a-4=0$ ⇒ $a=2$.</p>`));
+real('6.3', 'HS2020 N A2 F8', () => MC(T`Gegeben ist $f(x,y)=\frac{x^{2a}y^{2b}}{2x^4+y^4}-\frac{1}{x^2y^{3a+1}}+xy^{2+3a}$ für $x,y>0$. Für welche $a,b$ gilt $x f_x+y f_y=0$ für alle $x,y>0$?`, '$a=-1$ und $b=3$', [
+  { t: '$a=2$ und $b=-1$', why: T`Der dritte Term $xy^{8}$ hätte Grad 9.` },
+  { t: '$a=1$ und $b=-1$', why: T`Der dritte Term $xy^5$ hätte Grad 6.` },
+  { t: '$a=-2$ und $b=1$', why: T`Der dritte Term $xy^{-4}$ hätte Grad $-3$.` },
+  { t: 'Es gibt keine solchen Werte.', why: 'Doch: $a=-1$, $b=3$.' }],
+  T`<p>$xf_x+yf_y=0$ ⇔ homogen vom Grad 0 (Euler). Grade: $2a+2b-4$, $-(3+3a)$, $3+3a$. ⇒ $a=-1$, dann $2b-6=0$ ⇒ $b=3$.</p>`));
+real('6.3', 'HS2020 N A2 F7', () => {
+  const f = (x, y) => x * Math.exp((x + 2 * y) / y) + x * Math.log(x / y) - (x * x / y) * Math.exp((x + y) / (x - y)); assert(near(f(2.6, 1.3) / f(1.3, 0.65), 2, 1e-9) || near(f(3, 1) * 2, f(6, 2), 1e-6), 'hom');
+  return MC(T`Gegeben ist $f(x,y)=x\,e^{\frac{x+2y}{y}}+x\ln\left(\frac xy\right)-\frac{x^2}{y}e^{\frac{x+y}{x-y}}$ für $x,y>0$. Was ist richtig?`, '$f$ ist linear homogen (Grad 1).', [
+    { t: '$f$ ist homogen vom Grad 0.', why: T`Die Exponenten und der Logarithmus sind Grad 0, aber die Vorfaktoren $x$ und $\frac{x^2}y$ haben Grad 1.` },
+    { t: '$f$ ist homogen vom Grad 0.5.', why: 'Es gibt keine Wurzel. Alle Vorfaktoren haben Grad 1.' },
+    { t: '$f$ ist homogen vom Grad 2.', why: T`$\frac{x^2}{y}$ hat Grad $2-1=1$, nicht 2.` },
+    { t: '$f$ ist nicht homogen.', why: 'Jeder Summand hat Grad 1, also ist $f$ homogen.' }],
+    T`<p>$\frac{x+2y}{y}$, $\frac xy$ und $\frac{x+y}{x-y}$ ändern sich nicht bei $(tx,ty)$. Damit hat jeder Summand den Grad seines Vorfaktors: $x$ (1), $x$ (1), $\frac{x^2}y$ (1). Also Grad 1.</p>`);
+});
+real('6.3', 'HS2021 H A2 F7', () => MC(T`Gegeben ist $f(x,y)=x^2e^{\frac{2x+y}{x-3y}}-xy\,e^{\frac{x+y}{x-y}}+x^2\ln\left(\frac{x^2}{y}\right)$ für $x,y>0$. Was ist korrekt?`, '$f$ ist nicht homogen.', [
+  { t: '$f$ ist homogen vom Grad 2.', why: T`Die ersten beiden Terme haben Grad 2. Aber $\ln\frac{(tx)^2}{ty}=\ln t+\ln\frac{x^2}y$: Der Logarithmus ist nicht Grad 0, weil $\frac{x^2}y$ Grad 1 hat.` },
+  { t: '$f$ ist homogen vom Grad 1.', why: T`Die Vorfaktoren $x^2$ und $xy$ haben Grad 2.` },
+  { t: '$f$ ist homogen vom Grad $-1$.', why: 'Kein Summand hat Grad $-1$.' },
+  { t: '$f$ ist homogen vom Grad $-2$.', why: 'Kein Summand hat Grad $-2$.' }],
+  T`<p>Fallstrick: $\ln$ ist nur dann Grad 0, wenn sein Argument Grad 0 hat. $\frac{x^2}{y}$ hat Grad 1, also erzeugt der dritte Term ein zusätzliches $t^2\ln t\cdot x^2$. Damit ist $f$ nicht homogen.</p>`));
+real('6.3', 'HS2023 H A2 F5', () => MC(T`Sei $f$ homogen vom Grad 0, $g$ homogen vom Grad 1 und $h$ homogen vom Grad 2. Definiere $z(x,y)=f\left(g(x,y)^2,\,h(x,y)\right)^3$. Die Funktion $z$ ist …`, 'homogen vom Grad 0.', [
+  { t: 'homogen vom Grad 2.', why: T`Die Argumente $g^2$ und $h$ haben Grad 2, aber $f$ ist Grad 0: $f(t^2u,t^2v)=f(u,v)$.` },
+  { t: 'homogen vom Grad 1.', why: T`$f$ ist Grad 0, und $(\cdot)^3$ verdreifacht nur: $3\cdot0=0$.` },
+  { t: 'homogen vom Grad $-2$.', why: 'Kein Schritt erzeugt einen negativen Grad.' },
+  { t: 'nicht homogen.', why: T`Doch: Beide Argumente skalieren mit $t^2$, also bleibt $f$ unverändert.` }],
+  T`<p>$z(tx,ty)=f\left(t^2g^2,\,t^2h\right)^3=\left(t^{0}f(g^2,h)\right)^3=z(x,y)$. Grad 0. Wichtig: Beide Argumente müssen mit derselben Potenz von $t$ skalieren.</p>`));
+real('6.3', 'HS2025 N A2 F6', () => MC(T`Die Produktionsfunktion $Q(K,L)=\left(K^{0.7}+7L^{0.3}\right)^4$ ist …`, 'nicht homogen.', [
+  { t: 'homogen vom Grad 0.', why: T`$(tK)^{0.7}+7(tL)^{0.3}=t^{0.7}K^{0.7}+7t^{0.3}L^{0.3}$: Man kann kein gemeinsames $t^r$ ausklammern.` },
+  { t: 'homogen vom Grad 1.', why: T`Die Exponenten 0.7 und 0.3 summieren sich zwar zu 1, aber sie stehen in einer Summe, nicht in einem Produkt.` },
+  { t: 'homogen vom Grad 2.', why: 'Die beiden Summanden haben verschiedene Grade (0.7 und 0.3).' },
+  { t: 'homogen vom Grad 4.', why: T`Die Potenz 4 hilft nur, wenn die Klammer selbst homogen ist. Das ist sie nicht.` }],
+  T`<p>Eine Summe ist nur homogen, wenn alle Summanden denselben Grad haben. $K^{0.7}$ (Grad 0.7) und $L^{0.3}$ (Grad 0.3) passen nicht zusammen. (Verwechslungsgefahr mit Cobb-Douglas $K^{0.7}L^{0.3}$, das wäre Grad 1.)</p>`));
+
+// ----- 6.4 / 6.5 / 6.6 Wahrscheinlichkeit -----
+real('6.4', 'HS2024 H A2 F7', () => MC(T`Welcher Ausdruck ist die Varianz einer diskreten Zufallsvariablen $X$ mit Werten $x_1,x_2,\dots$ und Wahrscheinlichkeitsmassefunktion $f(x_i)$?`, T`$\sum_i x_i^2f(x_i)-E(X)^2$`, [
+  { t: T`$\sum_i x_i^2f(x_i)-E(X^2)$`, why: T`$\sum x_i^2f(x_i)$ ist schon $E(X^2)$. Das ergäbe immer 0.` },
+  { t: T`$\sum_i x_if(x_i)-E(X)^2$`, why: T`$\sum x_if(x_i)=E(X)$, nicht $E(X^2)$.` },
+  { t: T`$E(X^2)-\sum_i x_i^2f(x_i)$`, why: 'Das ist immer 0.' },
+  { t: T`$E(X^2)-\sum_i x_if(x_i)$`, why: T`Es muss $E(X)^2$ abgezogen werden, nicht $E(X)$.` }],
+  T`<p>Verschiebungssatz: $\operatorname{Var}(X)=E(X^2)-E(X)^2$ mit $E(X^2)=\sum_i x_i^2f(x_i)$.</p>`));
+real('6.5', 'HS2025 N A2 F8', () => MC(T`Die Anzahl Fische, die ein Fischer pro Stunde fängt, ist Poisson-verteilt mit $\lambda=4$. Er verkauft jeden Fisch für CHF 10. Wie hoch ist sein erwarteter Tagesverdienst bei 8 Stunden Fischen?`, 'CHF 320', [
+  { t: 'CHF 40', why: 'Das ist der erwartete Verdienst pro Stunde: $4\\cdot10$.' },
+  { t: 'CHF 80', why: T`Du hast $\lambda$ mit 2 statt mit 8 Stunden multipliziert, oder die Stunden vergessen.` },
+  { t: 'CHF 200', why: T`$E[X]=\lambda=4$ pro Stunde, $4\cdot8\cdot10=320$.` },
+  { t: 'CHF 360', why: T`Prüfe: $4\cdot8=32$ Fische, mal 10.` }],
+  T`<p>$E[X]=\lambda=4$ Fische pro Stunde. Linearität: $E[\text{Tag}]=8\cdot4\cdot10=320$ CHF.</p>`));
+real('6.6', 'HS2023 N A2 F10', () => MC(T`Sei $X\sim\text{Bin}(n,p)$ mit $p\in(0,1)$. Welche Aussage ist wahr?`, T`$E[X]=np$`, [
+  { t: T`$\operatorname{Var}[X]=E[X]^2-E[X^2]$`, why: T`Umgekehrt: $\operatorname{Var}=E[X^2]-E[X]^2$. So wäre sie negativ.` },
+  { t: T`$E[X]=np(1-p)$`, why: T`Das ist die Varianz.` },
+  { t: T`$E[X]<\operatorname{Var}[X]$`, why: T`$\operatorname{Var}=np(1-p)<np=E[X]$, weil $1-p<1$.` },
+  { t: T`$E[X]=\operatorname{Var}[X]$`, why: 'Das gilt für die Poisson-Verteilung, nicht für die Binomialverteilung.' }],
+  T`<p>Binomial: $E[X]=np$, $\operatorname{Var}[X]=np(1-p)$.</p>`));
+real('6.6', 'HS2024 H A2 F8', () => {
+  const v = (binP(6, 0.3, 4) + binP(6, 0.3, 5) + binP(6, 0.3, 6)) * 100; assert(near(v, 7.047, 0.01), 'v=' + v);
+  return NUM(T`Mia vergisst bei jedem Fitnessbesuch mit Wahrscheinlichkeit 30% ihren Ausweis (unabhängig). Wie gross ist die Wahrscheinlichkeit (in %), dass sie ihn bei mindestens 4 von 6 Besuchen vergisst? (2 Nachkommastellen)`, v,
+    T`<p>$X\sim\text{Bin}(6,0.3)$. $P(X\ge4)=\binom64 0.3^4 0.7^2+\binom65 0.3^5 0.7+0.3^6=0.05954+0.01021+0.00073\approx7.05\%$.</p>`,
+    { abs: 0.02, unit: '%', mist: [{ v: binP(6, 0.3, 4) * 100, why: 'Das ist nur $P(X=4)$. „Mindestens 4“ heisst 4, 5 oder 6.' }, { v: (binP(6, 0.3, 5) + binP(6, 0.3, 6)) * 100, why: 'Das ist $P(X\\ge5)$, $X=4$ fehlt.' }] });
+});
+real('6.6', 'HS2025 H A2 F8', () => {
+  const v = binP(5, 0.6, 3) + binP(5, 0.6, 4) + binP(5, 0.6, 5); assert(near(v, 0.68256, 1e-5), 'v');
+  return MC(T`5 Schüler legen unabhängig eine Prüfung ab, jeder besteht mit $p=0.6$. Wie gross ist (gerundet) die Wahrscheinlichkeit, dass mindestens drei bestehen?`, '68%', [
+    { t: '72%', why: T`Prüfe: $0.3456+0.2592+0.0778=0.6826$.` },
+    { t: '50%', why: T`Die Verteilung ist nicht symmetrisch, weil $p=0.6\neq0.5$.` },
+    { t: '95%', why: T`Das wäre ungefähr $P(X\ge1)=1-0.4^5\approx99\%$ oder ähnlich, viel zu gross.` },
+    { t: '21%', why: T`Viel zu klein: Allein $P(X=3)=0.3456$.` }],
+    T`<p>$P(X\ge3)=\binom53 0.6^3 0.4^2+\binom54 0.6^4 0.4+0.6^5=0.3456+0.2592+0.0778=0.6826\approx68\%$.</p>`);
+});
+
 const IMP = {"nE": 32, "nR": 17, "nN": 6, "rows": [{"id": "4.1", "n_ex": 32, "n_ex_r": 17, "units_r": 41, "pts": 279, "pts_r": 163, "mc": 39, "open": 31, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2020 NP", "2020 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 1.0}, {"id": "1.2", "n_ex": 30, "n_ex_r": 17, "units_r": 31, "pts": 183, "pts_r": 99, "mc": 44, "open": 12, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2020 NP", "2020 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.921}, {"id": "1.1", "n_ex": 27, "n_ex_r": 17, "units_r": 26, "pts": 108, "pts_r": 82, "mc": 36, "open": 0, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2020 NP", "2020 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.901}, {"id": "2.1", "n_ex": 27, "n_ex_r": 13, "units_r": 20, "pts": 182, "pts_r": 147, "mc": 18, "open": 17, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 HP", "2020 NP", "2018 NP", "2018 HP"], "score": 0.886}, {"id": "2.2", "n_ex": 20, "n_ex_r": 14, "units_r": 25, "pts": 152, "pts_r": 109, "mc": 22, "open": 11, "n_new": 5, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.796}, {"id": "2.5", "n_ex": 23, "n_ex_r": 11, "units_r": 17, "pts": 119, "pts_r": 59, "mc": 31, "open": 4, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP", "2020 NP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.731}, {"id": "3.4", "n_ex": 20, "n_ex_r": 11, "units_r": 16, "pts": 53, "pts_r": 39, "mc": 19, "open": 6, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP", "2022 HP", "2021 NP (2)", "2021 NP", "2019 NP", "2019 HP"], "score": 0.707}, {"id": "6.4", "n_ex": 7, "n_ex_r": 7, "units_r": 19, "pts": 85, "pts_r": 85, "mc": 16, "open": 3, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP", "2021 HP"], "score": 0.669}, {"id": "5.4", "n_ex": 7, "n_ex_r": 6, "units_r": 14, "pts": 98, "pts_r": 93, "mc": 9, "open": 6, "n_new": 6, "list": ["2025 NP", "2025 HP", "2024 NP", "2024 HP", "2023 NP", "2023 HP"], "score": 0.655}, {"id": "6.3", "n_ex": 29, "n_ex_r": 14, "units_r": 23, "pts": 188, "pts_r": 66, "mc": 50, "open": 15, "n_new": 3, "list": ["2025 NP", "2023 NP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2020 NP", "2020 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.61}, {"id": "3.5", "n_ex": 28, "n_ex_r": 13, "units_r": 20, "pts": 107, "pts_r": 70, "mc": 29, "open": 24, "n_new": 3, "list": ["2024 HP", "2023 NP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 HP", "2020 NP", "2020 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.592}, {"id": "3.7", "n_ex": 15, "n_ex_r": 10, "units_r": 11, "pts": 94, "pts_r": 68, "mc": 12, "open": 5, "n_new": 4, "list": ["2025 NP", "2025 HP", "2024 NP", "2023 HP", "2022 NP", "2021 NP", "2021 HP", "2020 NP", "2020 HP", "2018 HP"], "score": 0.585}, {"id": "2.3", "n_ex": 16, "n_ex_r": 11, "units_r": 11, "pts": 74, "pts_r": 39, "mc": 3, "open": 13, "n_new": 3, "list": ["2024 NP", "2023 NP", "2023 HP", "2021 NP", "2021 HP", "2020 NP", "2020 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.507}, {"id": "4.3", "n_ex": 20, "n_ex_r": 11, "units_r": 17, "pts": 120, "pts_r": 62, "mc": 25, "open": 7, "n_new": 2, "list": ["2023 NP", "2023 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2020 NP", "2020 HP", "2018 NP", "2018 HP"], "score": 0.468}, {"id": "5.1", "n_ex": 19, "n_ex_r": 8, "units_r": 10, "pts": 76, "pts_r": 52, "mc": 8, "open": 14, "n_new": 2, "list": ["2024 NP", "2024 HP", "2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2020 HP"], "score": 0.385}, {"id": "2.6", "n_ex": 8, "n_ex_r": 6, "units_r": 9, "pts": 22, "pts_r": 16, "mc": 6, "open": 5, "n_new": 3, "list": ["2024 HP", "2023 NP", "2023 HP", "2021 NP (2)", "2021 NP", "2020 HP"], "score": 0.361}, {"id": "5.3", "n_ex": 8, "n_ex_r": 6, "units_r": 6, "pts": 7, "pts_r": 3, "mc": 8, "open": 0, "n_new": 3, "list": ["2024 HP", "2023 NP", "2023 HP", "2021 NP (2)", "2021 NP", "2018 NP"], "score": 0.345}, {"id": "4.4", "n_ex": 12, "n_ex_r": 7, "units_r": 7, "pts": 43, "pts_r": 24, "mc": 7, "open": 5, "n_new": 2, "list": ["2025 NP", "2025 HP", "2020 NP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.327}, {"id": "3.3", "n_ex": 10, "n_ex_r": 9, "units_r": 10, "pts": 44, "pts_r": 39, "mc": 10, "open": 1, "n_new": 1, "list": ["2024 NP", "2021 NP (2)", "2021 NP", "2020 NP", "2020 HP", "2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.326}, {"id": "3.2", "n_ex": 13, "n_ex_r": 8, "units_r": 16, "pts": 67, "pts_r": 51, "mc": 21, "open": 0, "n_new": 1, "list": ["2025 NP", "2022 NP", "2022 HP", "2021 HP", "2020 NP", "2020 HP", "2018 NP", "2018 HP"], "score": 0.317}, {"id": "6.5", "n_ex": 3, "n_ex_r": 3, "units_r": 3, "pts": 33, "pts_r": 33, "mc": 1, "open": 2, "n_new": 3, "list": ["2025 NP", "2025 HP", "2024 HP"], "score": 0.311}, {"id": "3.6", "n_ex": 13, "n_ex_r": 4, "units_r": 7, "pts": 48, "pts_r": 22, "mc": 13, "open": 4, "n_new": 2, "list": ["2025 NP", "2025 HP", "2022 NP", "2022 HP"], "score": 0.254}, {"id": "G", "n_ex": 16, "n_ex_r": 5, "units_r": 13, "pts": 83, "pts_r": 51, "mc": 17, "open": 7, "n_new": 1, "list": ["2025 HP", "2020 NP", "2020 HP", "2018 NP", "2018 HP"], "score": 0.247}, {"id": "3.8", "n_ex": 7, "n_ex_r": 4, "units_r": 4, "pts": 34, "pts_r": 12, "mc": 4, "open": 3, "n_new": 2, "list": ["2023 NP", "2023 HP", "2020 NP", "2018 HP"], "score": 0.242}, {"id": "1.4", "n_ex": 11, "n_ex_r": 5, "units_r": 6, "pts": 62, "pts_r": 32, "mc": 2, "open": 10, "n_new": 1, "list": ["2024 HP", "2020 HP", "2019 NP", "2019 HP", "2018 HP"], "score": 0.224}, {"id": "6.6", "n_ex": 2, "n_ex_r": 2, "units_r": 2, "pts": 19, "pts_r": 19, "mc": 1, "open": 1, "n_new": 2, "list": ["2024 NP", "2023 NP"], "score": 0.204}, {"id": "2.4", "n_ex": 20, "n_ex_r": 6, "units_r": 8, "pts": 77, "pts_r": 25, "mc": 9, "open": 16, "n_new": 0, "list": ["2021 HP", "2020 NP", "2020 HP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.172}, {"id": "3.1", "n_ex": 6, "n_ex_r": 6, "units_r": 6, "pts": 20, "pts_r": 20, "mc": 6, "open": 0, "n_new": 0, "list": ["2022 HP", "2021 NP (2)", "2021 NP", "2021 HP", "2020 NP", "2020 HP"], "score": 0.166}, {"id": "4.2", "n_ex": 11, "n_ex_r": 3, "units_r": 3, "pts": 0, "pts_r": 0, "mc": 7, "open": 8, "n_new": 1, "list": ["2024 HP", "2019 NP", "2019 HP"], "score": 0.137}, {"id": "4.5", "n_ex": 6, "n_ex_r": 5, "units_r": 5, "pts": 15, "pts_r": 15, "mc": 5, "open": 1, "n_new": 0, "list": ["2022 NP", "2022 HP", "2021 NP (2)", "2021 NP", "2021 HP"], "score": 0.136}, {"id": "6.2", "n_ex": 12, "n_ex_r": 4, "units_r": 4, "pts": 17, "pts_r": 2, "mc": 11, "open": 6, "n_new": 0, "list": ["2019 NP", "2019 HP", "2018 NP", "2018 HP"], "score": 0.097}, {"id": "6.1", "n_ex": 9, "n_ex_r": 1, "units_r": 1, "pts": 14, "pts_r": 3, "mc": 1, "open": 8, "n_new": 0, "list": ["2022 NP"], "score": 0.027}, {"id": "5.2", "n_ex": 4, "n_ex_r": 1, "units_r": 1, "pts": 12, "pts_r": 3, "mc": 4, "open": 0, "n_new": 0, "list": ["2019 HP"], "score": 0.027}, {"id": "1.3", "n_ex": 1, "n_ex_r": 0, "units_r": 0, "pts": 0, "pts_r": 0, "mc": 0, "open": 1, "n_new": 0, "list": [], "score": 0.0}]};
 
 // ---- Wichtigkeit (Analyse der Altklausuren) ----
@@ -1826,7 +2878,7 @@ function drawPractice() {
   $('#main').innerHTML = `<div class="view" style="--s:var(--s${t.serie})">${crumb(t)}
     <div class="phead"><h1 class="vt sm"><span class="num">${t.id}</span>${esc(t.title)}</h1><a class="btn ghost small" href="#thema-${t.id}-theorie">📖 Theorie</a></div>
     ${dots()}
-    <div class="card qcard"><div class="qmeta"><span>Aufgabe ${i + 1} von ${qs.length}</span><span class="badge">${q.type === 'mc' ? 'Multiple Choice' : 'Eingabe'}</span></div>${body}<div id="fb"></div></div></div>`;
+    <div class="card qcard"><div class="qmeta"><span>Aufgabe ${i + 1} von ${qs.length}</span><span class="badge">${q.type === 'mc' ? 'Multiple Choice' : 'Eingabe'}</span></div>${body}<div id="fb"></div>${askBox(q, () => ({ topic: t.id + ' ' + t.title, answered: P.res.length > P.i, given: P.given }))}</div></div>`;
   if (q.type === 'mc') document.querySelectorAll('.opt').forEach((b) => b.addEventListener('click', () => answer(+b.dataset.k)));
   else {
     const f = $('.numform'); const inp = $('#ans');
@@ -1846,7 +2898,7 @@ function answer(given) {
   if (P.res.length > P.i) return;
   const r = checkAnswer(q, given);
   if (r.invalid) { const m = $('.inmsg'); if (m) m.textContent = 'Das kann ich nicht lesen. Probier z. B. 0.25, 1/4, e^2 oder ln(3).'; return; }
-  P.res.push(!!r.ok);
+  P.res.push(!!r.ok); P.given = q.type === 'mc' ? LET[given] + ') ' + q.opts[given].t : given;
   if (q.type === 'mc') document.querySelectorAll('.opt').forEach((b) => { const o = q.opts[+b.dataset.k]; b.disabled = true; if (o.ok) b.classList.add('right'); else if (+b.dataset.k === given) b.classList.add('wrong'); });
   else { $('#ans').readOnly = true; $('#ans').classList.add(r.ok ? 'right' : 'wrong'); $('.numform button').disabled = true; $('.inmsg').textContent = ''; }
   const last = P.i === P.qs.length - 1;
@@ -1921,6 +2973,7 @@ function grade() {
     el.querySelector('.efb').innerHTML = r.ok
       ? `<div class="fb ok slim"><div class="fbh">✅ Richtig</div><details><summary>Lösungsweg</summary><div class="sol">${M(x.q.sol)}</div></details></div>`
       : `<div class="fb bad slim"><div class="fbh">❌ ${g == null ? 'Nicht beantwortet' : 'Falsch'}</div>${g != null ? `<div class="why"><b>Was falsch war:</b> ${M(r.why)}</div>` : ''}<p class="right"><b>Richtig:</b> ${M(rightText(x.q))}</p><details open><summary>Lösungsweg</summary><div class="sol">${M(x.q.sol)}</div></details></div>`;
+    el.querySelector('.efb').insertAdjacentHTML('beforeend', askBox(x.q, () => ({ topic: x.it.topic + ' ' + (TBYID[x.it.topic] ? TBYID[x.it.topic].title : ''), answered: true, given: g == null ? 'keine Antwort' : (x.q.type === 'mc' ? LET[g] + ') ' + x.q.opts[g].t : g) })));
   });
   const s = Math.floor((Date.now() - X.start) / 1000);
   const eb = store.get('examBest', null); if (eb == null || pts > eb) store.set('examBest', pts);
@@ -1949,6 +3002,58 @@ function init() {
   setTimeout(() => lion('wave', 'Hoi! Bereit für Mathe A? 🦁'), 500);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+
+// ---- Fragen-Fenster: Fragen zur Aufgabe an Claude (nur in der Claude-App verfügbar) ----
+let SAMPLE = null;
+(async () => {
+  try { if (window.claude && claude.use) { SAMPLE = await claude.use('sample'); if (SAMPLE) document.body.classList.add('can-ask'); } } catch (e) { /* nicht verfügbar */ }
+})();
+const ASK = [];
+const plain = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+// Claude-Antwort sicher anzeigen: Text escapen, nur $...$ als Formel rendern, **fett**, Listen, Absätze
+function safeMD(t) {
+  const txt = (x) => esc(x).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+  return String(t).split('$$').map((p, i) => (i % 2 ? K(p, true) : p.split('$').map((x, j) => (j % 2 ? K(x, false) : txt(x))).join(''))).join('');
+}
+function askBox(q, ctx) {
+  q.chat = q.chat || [];
+  const id = ASK.length; ASK.push({ q, ctx });
+  return `<details class="ask" data-ask="${id}"${q.chat.length ? ' open' : ''}><summary>💬 Frage zur Aufgabe stellen</summary>
+    <div class="ask-log" aria-live="polite">${q.chat.map((m) => `<div class="msg ${m.role}">${m.role === 'user' ? esc(m.content) : safeMD(m.content)}</div>`).join('')}</div>
+    <form class="ask-f" autocomplete="off"><label class="sr" for="askin${id}">Deine Frage</label><input id="askin${id}" type="text" maxlength="600" placeholder="z. B. Warum ist Antwort B falsch?"><button class="btn primary small" type="submit">Fragen</button><button class="btn ghost small ask-stop" type="button" hidden>Stopp</button></form>
+    <p class="ask-note muted">Antwortet Claude mit deinem Claude-Konto. Prüfe wichtige Rechnungen selbst nach.</p></details>`;
+}
+function askPrompt(q, c) {
+  const opts = q.type === 'mc' ? '\nAntwortmöglichkeiten:\n' + q.opts.map((o, k) => `${LET[k]}) ${plain(o.t)}`).join('\n') : '\n(Eingabeaufgabe, Ergebnis eintippen)';
+  const solved = c.answered
+    ? `\n\nDer Student hat schon geantwortet${c.given != null ? ': ' + plain(c.given) : ''}. Richtige Antwort: ${plain(rightText(q))}\nMusterlösung: ${plain(q.sol)}`
+    : '\n\nDer Student hat noch NICHT geantwortet. Verrate die richtige Antwort nicht direkt. Gib Denkanstösse und erkläre die Theorie, ausser er bittet ausdrücklich um die Lösung.' + `\n(Nur für dich, zum Prüfen: richtige Antwort ${plain(rightText(q))}; Musterlösung: ${plain(q.sol)})`;
+  return 'Du bist ein geduldiger, motivierender Mathe-Tutor für den Kurs „Mathematik A“ an der Universität St. Gallen (HSG). Antworte auf Deutsch (Schweizer Schreibweise, ss statt ß), kurz und klar (höchstens etwa 150 Wörter), Schritt für Schritt. Schreibe Formeln in LaTeX zwischen $...$. Verwende kein Markdown ausser **fett** und Zeilen, die mit "- " beginnen. Bleib beim Thema der Aufgabe.\n\n'
+    + `Thema: ${c.topic}\nAufgabe: ${plain(q.q)}${opts}${solved}`;
+}
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest && e.target.closest('.ask-f'); if (!f) return;
+  e.preventDefault();
+  const box = f.closest('.ask'); const a = ASK[+box.dataset.ask]; const inp = f.querySelector('input'); const btn = f.querySelector('button[type=submit]'); const stop = f.querySelector('.ask-stop');
+  const text = inp.value.trim(); if (!text || !SAMPLE || btn.disabled) return;
+  const q = a.q; const log = box.querySelector('.ask-log');
+  q.chat.push({ role: 'user', content: text }); inp.value = '';
+  const um = document.createElement('div'); um.className = 'msg user'; um.textContent = text; log.append(um);
+  const am = document.createElement('div'); am.className = 'msg assistant thinking'; am.textContent = 'Claude denkt nach …'; log.append(am);
+  btn.disabled = true; stop.hidden = false; const ctl = new AbortController(); stop.onclick = () => ctl.abort();
+  const turns = [{ role: 'user', content: askPrompt(q, a.ctx()) }, { role: 'assistant', content: 'Verstanden. Was möchtest du zu dieser Aufgabe wissen?' }, ...q.chat.slice(-10)];
+  try {
+    const { text: ans } = await SAMPLE(turns, { cache: false, signal: ctl.signal, onText: ({ text: t }) => { am.classList.remove('thinking'); am.innerHTML = safeMD(t); } });
+    am.innerHTML = safeMD(ans); q.chat.push({ role: 'assistant', content: ans });
+  } catch (err) {
+    am.classList.remove('thinking');
+    if (err && err.text) { am.innerHTML = safeMD(err.text); q.chat.push({ role: 'assistant', content: err.text }); }
+    else { am.remove(); q.chat.pop(); }
+    const code = err && err.code;
+    if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(code)) { box.querySelector('.ask-note').textContent = 'Fragen an Claude sind hier nicht erlaubt.'; f.hidden = true; }
+    else if (code !== 'cancelled') box.querySelector('.ask-note').textContent = code === 'rate_limited' ? 'Gerade zu viele Fragen. Versuch es in ein paar Minuten nochmal.' : 'Das hat nicht geklappt. Versuch es nochmal.';
+  } finally { btn.disabled = false; stop.hidden = true; log.scrollTop = log.scrollHeight; }
+});
 </script>
 
 </body>
