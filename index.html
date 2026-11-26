@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mathe A Löwentraining</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -162,6 +162,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;back
 .qmeta{display:flex;justify-content:space-between;align-items:center;font-weight:800;color:var(--muted);font-size:14px;margin-bottom:6px}
 .badge{font-size:12px;padding:3px 10px;border-radius:99px;background:color-mix(in srgb,var(--s) 22%,var(--surface));color:var(--ink)}
 .qtext{font-size:17.5px;overflow-x:auto}
+.srcb{display:inline-block;font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:999px;background:#FFE9A8;color:#4a3300;margin:0 0 8px;opacity:.95}
 .qtext p{margin:.4em 0}
 .opts{display:grid;gap:10px;margin-top:14px}
 .opt{display:flex;align-items:center;gap:12px;text-align:left;width:100%;padding:12px 14px;border-radius:14px;cursor:pointer;font:inherit;font-size:16.5px;color:var(--ink);
@@ -324,6 +325,7 @@ svg .eyes-happy,svg .m-open,svg .m-sad,svg .brows-sad{display:none}
 }
 @media (max-width:420px){.hero{grid-template-columns:1fr}.hero-lion{width:100px}.score{font-size:52px}}
 </style>
+
 </head>
 <body>
 <div class="app">
@@ -1541,10 +1543,17 @@ function examStat() {
   return { title: 'Aufgabe 1 (c) · Statistik und Wahrscheinlichkeit (14 Punkte)', intro, items: [{ label: '(c1)', pts: 2, q: c1, topic: '6.4' }, { label: '(c2)', pts: 2, q: c2, topic: '6.4' }, { label: '(c2)', pts: 2, q: c3, topic: '6.4' }, { label: '(c3)', pts: 2, q: c4, topic: '6.5' }, { label: '(c3)', pts: 2, q: c5, topic: '6.5' }, { label: '(c3)', pts: 2, q: c6, topic: '6.5' }, { label: '(c3)', pts: 2, q: c7, topic: '4.1' }] };
 }
 
+// Echte Altklausur-Aufgaben (falls vorhanden): mit ca. 50 % Wahrscheinlichkeit pro Slot
+const realOf = (id) => (typeof REAL !== 'undefined' ? REAL : []).filter((r) => r.topic === id);
+function realPick(id, used, p = 0.5) {
+  if (Math.random() >= p) return null;
+  for (const r of shuffle(realOf(id))) { if (used.has(r.src)) continue; try { const q = toMC(r.make()); if (q.opts.length >= 3) { used.add(r.src); return q; } } catch (e) {} }
+  return null;
+}
 function buildExam() {
   const A2 = [['1.1', 3], ['1.2', 4], ['1.4', 3], ['2.4', 4], ['2.5', 3], ['2.6', 2], ['3.2', 4], ['3.3', 3], ['3.5', 4], ['3.6', 5]];
   const A3 = [['2.2', 3], ['2.3', 2], ['4.1', 3], ['5.1', 4], ['3.7', 3], ['6.5', 3], ['6.6', 3], ['5.3', 4]];
-  const mk = (list) => list.map(([id, pts], k) => { let q; for (let t = 0; t < 20; t++) { q = toMC(genFrom(id)); if (q.opts.length >= 3) break; } q = Object.assign({}, q, { opts: shuffle(q.opts) }); return { label: `Frage ${k + 1}`, pts, q, topic: id }; });
+  const used = new Set(); const mk = (list) => list.map(([id, pts], k) => { let q = realPick(id, used); if (!q) for (let t = 0; t < 20; t++) { q = toMC(genFrom(id)); if (q.opts.length >= 3) break; } q = Object.assign({}, q, { opts: shuffle(q.opts) }); return { label: `Frage ${k + 1}`, pts, q, topic: id }; });
   return { parts: [
     { title: 'Teil I: Offene Fragen (40 Punkte)', note: 'Rechne auf Papier mit allen Schritten und trage hier die Ergebnisse ein. Brüche, <code>e^2</code> oder <code>ln(3)</code> sind erlaubt.', groups: [examOpt(), examFin(), examStat()] },
     { title: 'Teil II: Multiple-Choice-Fragen (60 Punkte)', note: 'Jede Frage hat genau eine richtige Antwort.', groups: [{ title: 'Aufgabe 2 (35 Punkte)', items: mk(A2) }, { title: 'Aufgabe 3 (25 Punkte)', items: mk(A3) }] }] };
@@ -1782,6 +1791,8 @@ function viewTheory(t) {
 // ---- Übungen ----
 function makeSet(t, n = 10) {
   const order = shuffle(t.gens.map((_, i) => i)); const out = []; const seen = new Set();
+  // ca. 50:50 echte Altklausur-Aufgaben und generierte Aufgaben
+  for (const r of shuffle(realOf(t.id)).slice(0, Math.floor(n / 2))) { try { let q = r.make(); if (q.type === 'mc') q = Object.assign({}, q, { opts: shuffle(q.opts) }); seen.add(q.q); out.push(q); } catch (e) {} }
   let k = 0, guard = 0;
   while (out.length < n && guard++ < 300) {
     const g = t.gens[order[k++ % order.length]]; let q;
@@ -1791,7 +1802,7 @@ function makeSet(t, n = 10) {
     if (q.type === 'mc') q = Object.assign({}, q, { opts: shuffle(q.opts) });
     out.push(q);
   }
-  return out;
+  return shuffle(out);
 }
 const LET = 'ABCDEF';
 function rightText(q) { return q.type === 'mc' ? q.opts.find((o) => o.ok).t : q.show; }
@@ -1808,7 +1819,7 @@ function drawPractice() {
   const { t, qs, i } = P;
   if (i >= qs.length) return drawSummary();
   const q = qs[i];
-  let body = `<div class="qtext">${M(q.q)}</div>`;
+  let body = `${q.src ? `<div class="srcb">📜 ${esc(q.src)}</div>` : ''}<div class="qtext">${M(q.q)}</div>`;
   if (q.type === 'mc') body += `<div class="opts">${q.opts.map((o, k) => `<button class="opt" data-k="${k}"><span class="let">${LET[k]}</span><span class="ot">${M(o.t)}</span></button>`).join('')}</div>`;
   else body += `<form class="numform" autocomplete="off"><label class="sr" for="ans">Deine Antwort</label><div class="inrow"><input id="ans" type="text" inputmode="text" spellcheck="false" placeholder="Deine Antwort, z. B. 1/4 oder e^2">${q.unit ? `<span class="unit">${esc(q.unit)}</span>` : ''}<button class="btn primary" type="submit">Prüfen</button></div><div class="inmsg" role="status"></div></form>`;
   if (q.hint) body += `<details class="hint"><summary>💡 Tipp anzeigen</summary><div>${M(q.hint)}</div></details>`;
@@ -1875,7 +1886,7 @@ function viewExam() {
       g.items.forEach((it) => {
         const q = it.q.type === 'mc' ? Object.assign({}, it.q, { opts: shuffle(it.q.opts) }) : it.q;
         const id = k++; X.items.push({ it, q, id });
-        h += `<div class="eitem" id="ei${id}"><div class="ehead"><b>${esc(it.label)}</b><span class="pts">${it.pts} P</span></div><div class="qtext">${M(q.q)}</div>`;
+        h += `<div class="eitem" id="ei${id}"><div class="ehead"><b>${esc(it.label)}</b><span class="pts">${it.pts} P</span></div>${q.src ? `<div class="srcb">📜 ${esc(q.src)}</div>` : ''}<div class="qtext">${M(q.q)}</div>`;
         if (q.type === 'mc') h += `<div class="eopts">${q.opts.map((o, j) => `<label class="eopt"><input type="radio" name="e${id}" value="${j}"><span class="let">${LET[j]}</span><span class="ot">${M(o.t)}</span></label>`).join('')}</div>`;
         else h += `<div class="inrow"><input type="text" class="einp" data-id="${id}" spellcheck="false" autocomplete="off" placeholder="Ergebnis">${q.unit ? `<span class="unit">${esc(q.unit)}</span>` : ''}</div>`;
         h += `<div class="efb"></div></div>`;
