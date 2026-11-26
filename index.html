@@ -163,8 +163,9 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;back
 .badge{font-size:12px;padding:3px 10px;border-radius:99px;background:color-mix(in srgb,var(--s) 22%,var(--surface));color:var(--ink)}
 .qtext{font-size:17.5px;overflow-x:auto}
 
-.ask{display:none;margin-top:14px;border-top:1px dashed var(--line,#e5d9c3);padding-top:10px}
-body.can-ask .ask{display:block}
+.ask{margin-top:14px;border-top:1px dashed var(--line,#e5d9c3);padding-top:10px}
+body.can-ask .only-web,body:not(.can-ask) .only-app{display:none}
+.ask-key{margin-top:8px;font-size:14px}.ask-key summary{font-weight:600}.key-f{display:flex;gap:8px;margin-top:6px}.key-f input{flex:1;min-width:0;padding:7px 10px;border-radius:10px;border:2px solid var(--line);background:var(--surface);color:inherit;font:inherit}
 .ask summary{cursor:pointer;font-weight:700;color:var(--ink,#2b2118)}
 .ask-log{display:flex;flex-direction:column;gap:8px;margin:10px 0;max-height:420px;overflow-y:auto}
 .ask-log:empty{display:none}
@@ -2941,7 +2942,7 @@ function viewExam() {
         h += `<div class="eitem" id="ei${id}"><div class="ehead"><b>${esc(it.label)}</b><span class="pts">${it.pts} P</span></div>${q.src ? `<div class="srcb">📜 ${esc(q.src)}</div>` : ''}<div class="qtext">${M(q.q)}</div>`;
         if (q.type === 'mc') h += `<div class="eopts">${q.opts.map((o, j) => `<label class="eopt"><input type="radio" name="e${id}" value="${j}"><span class="let">${LET[j]}</span><span class="ot">${M(o.t)}</span></label>`).join('')}</div>`;
         else h += `<div class="inrow"><input type="text" class="einp" data-id="${id}" spellcheck="false" autocomplete="off" placeholder="Ergebnis">${q.unit ? `<span class="unit">${esc(q.unit)}</span>` : ''}</div>`;
-        h += `<div class="efb"></div></div>`;
+        h += `<div class="efb"></div>${askBox(q, () => ({ topic: it.topic + ' ' + (TBYID[it.topic] ? TBYID[it.topic].title : ''), answered: X.done, given: X.items[id] && X.items[id].given }))}</div>`;
       });
       h += '</div>';
     });
@@ -2973,7 +2974,7 @@ function grade() {
     el.querySelector('.efb').innerHTML = r.ok
       ? `<div class="fb ok slim"><div class="fbh">✅ Richtig</div><details><summary>Lösungsweg</summary><div class="sol">${M(x.q.sol)}</div></details></div>`
       : `<div class="fb bad slim"><div class="fbh">❌ ${g == null ? 'Nicht beantwortet' : 'Falsch'}</div>${g != null ? `<div class="why"><b>Was falsch war:</b> ${M(r.why)}</div>` : ''}<p class="right"><b>Richtig:</b> ${M(rightText(x.q))}</p><details open><summary>Lösungsweg</summary><div class="sol">${M(x.q.sol)}</div></details></div>`;
-    el.querySelector('.efb').insertAdjacentHTML('beforeend', askBox(x.q, () => ({ topic: x.it.topic + ' ' + (TBYID[x.it.topic] ? TBYID[x.it.topic].title : ''), answered: true, given: g == null ? 'keine Antwort' : (x.q.type === 'mc' ? LET[g] + ') ' + x.q.opts[g].t : g) })));
+    x.given = g == null ? 'keine Antwort' : (x.q.type === 'mc' ? LET[g] + ') ' + x.q.opts[g].t : g);
   });
   const s = Math.floor((Date.now() - X.start) / 1000);
   const eb = store.get('examBest', null); if (eb == null || pts > eb) store.set('examBest', pts);
@@ -3009,6 +3010,22 @@ let SAMPLE = null;
   try { if (window.claude && claude.use) { SAMPLE = await claude.use('sample'); if (SAMPLE) document.body.classList.add('can-ask'); } } catch (e) { /* nicht verfügbar */ }
 })();
 const ASK = [];
+const KEY = { get() { try { return localStorage.getItem('matheA.apikey') || ''; } catch (e) { return ''; } }, set(v) { try { if (v) localStorage.setItem('matheA.apikey', v); else localStorage.removeItem('matheA.apikey'); } catch (e) { /* */ } } };
+// Direkt an die Claude API (nur mit eigenem API-Schlüssel, der nur im eigenen Browser gespeichert wird)
+async function askAPI(turns, signal) {
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-api-key': KEY.get(), 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 4000, output_config: { effort: 'low' }, messages: turns }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((d.error && d.error.message) || ('HTTP ' + r.status)); e.code = r.status === 401 ? 'bad_key' : r.status === 429 ? 'rate_limited' : 'api_error'; throw e; }
+  if (d.stop_reason === 'refusal') { const e = new Error('refusal'); e.code = 'refused'; throw e; }
+  return (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+}
+// Ohne Claude-App und ohne Schlüssel: Frage vorbereitet in claude.ai öffnen
+function askInClaude(q, c, question) {
+  const p = askPrompt(q, c, true) + '\n\nMeine Frage: ' + question;
+  try { navigator.clipboard && navigator.clipboard.writeText(p); } catch (e) { /* */ }
+  window.open('https://claude.ai/new?q=' + encodeURIComponent(p.slice(0, 6000)), '_blank', 'noopener');
+}
 const plain = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 // Claude-Antwort sicher anzeigen: Text escapen, nur $...$ als Formel rendern, **fett**, Listen, Absätze
 function safeMD(t) {
@@ -3021,13 +3038,14 @@ function askBox(q, ctx) {
   return `<details class="ask" data-ask="${id}"${q.chat.length ? ' open' : ''}><summary>💬 Frage zur Aufgabe stellen</summary>
     <div class="ask-log" aria-live="polite">${q.chat.map((m) => `<div class="msg ${m.role}">${m.role === 'user' ? esc(m.content) : safeMD(m.content)}</div>`).join('')}</div>
     <form class="ask-f" autocomplete="off"><label class="sr" for="askin${id}">Deine Frage</label><input id="askin${id}" type="text" maxlength="600" placeholder="z. B. Warum ist Antwort B falsch?"><button class="btn primary small" type="submit">Fragen</button><button class="btn ghost small ask-stop" type="button" hidden>Stopp</button></form>
-    <p class="ask-note muted">Antwortet Claude mit deinem Claude-Konto. Prüfe wichtige Rechnungen selbst nach.</p></details>`;
+    <p class="ask-note muted"><span class="only-app">Claude antwortet hier direkt (über dein Claude-Konto).</span><span class="only-web">Ohne Schlüssel öffnet „Fragen“ claude.ai mit deiner Frage und der Aufgabe. Mit eigenem API-Schlüssel antwortet Claude direkt hier.</span> Prüfe wichtige Rechnungen selbst nach.</p>
+    <details class="ask-key only-web"><summary>🔑 Eigener API-Schlüssel (optional)</summary><form class="key-f"><input type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"><button class="btn ghost small" type="submit">Speichern</button></form><p class="muted ask-note">Wird nur in diesem Browser gespeichert und nur an api.anthropic.com gesendet. Kosten laufen über dein Konto auf platform.claude.com. Leeres Feld speichern = Schlüssel löschen.</p></details></details>`;
 }
-function askPrompt(q, c) {
+function askPrompt(q, c, external) {
   const opts = q.type === 'mc' ? '\nAntwortmöglichkeiten:\n' + q.opts.map((o, k) => `${LET[k]}) ${plain(o.t)}`).join('\n') : '\n(Eingabeaufgabe, Ergebnis eintippen)';
   const solved = c.answered
     ? `\n\nDer Student hat schon geantwortet${c.given != null ? ': ' + plain(c.given) : ''}. Richtige Antwort: ${plain(rightText(q))}\nMusterlösung: ${plain(q.sol)}`
-    : '\n\nDer Student hat noch NICHT geantwortet. Verrate die richtige Antwort nicht direkt. Gib Denkanstösse und erkläre die Theorie, ausser er bittet ausdrücklich um die Lösung.' + `\n(Nur für dich, zum Prüfen: richtige Antwort ${plain(rightText(q))}; Musterlösung: ${plain(q.sol)})`;
+    : '\n\nDer Student hat noch NICHT geantwortet. Verrate die richtige Antwort nicht direkt. Gib Denkanstösse und erkläre die Theorie, ausser er bittet ausdrücklich um die Lösung.' + (external ? '' : `\n(Nur für dich, zum Prüfen: richtige Antwort ${plain(rightText(q))}; Musterlösung: ${plain(q.sol)})`);
   return 'Du bist ein geduldiger, motivierender Mathe-Tutor für den Kurs „Mathematik A“ an der Universität St. Gallen (HSG). Antworte auf Deutsch (Schweizer Schreibweise, ss statt ß), kurz und klar (höchstens etwa 150 Wörter), Schritt für Schritt. Schreibe Formeln in LaTeX zwischen $...$. Verwende kein Markdown ausser **fett** und Zeilen, die mit "- " beginnen. Bleib beim Thema der Aufgabe.\n\n'
     + `Thema: ${c.topic}\nAufgabe: ${plain(q.q)}${opts}${solved}`;
 }
@@ -3035,24 +3053,31 @@ document.addEventListener('submit', async (e) => {
   const f = e.target.closest && e.target.closest('.ask-f'); if (!f) return;
   e.preventDefault();
   const box = f.closest('.ask'); const a = ASK[+box.dataset.ask]; const inp = f.querySelector('input'); const btn = f.querySelector('button[type=submit]'); const stop = f.querySelector('.ask-stop');
-  const text = inp.value.trim(); if (!text || !SAMPLE || btn.disabled) return;
+  const text = inp.value.trim(); if (!text || btn.disabled) return;
   const q = a.q; const log = box.querySelector('.ask-log');
+  if (!SAMPLE && !KEY.get()) { askInClaude(q, a.ctx(), text); inp.value = ''; box.querySelector('.ask-note').textContent = 'Deine Frage ist in einem neuen Tab auf claude.ai geöffnet (und in die Zwischenablage kopiert). Falls kein Tab aufging: claude.ai öffnen und einfügen.'; return; }
   q.chat.push({ role: 'user', content: text }); inp.value = '';
   const um = document.createElement('div'); um.className = 'msg user'; um.textContent = text; log.append(um);
   const am = document.createElement('div'); am.className = 'msg assistant thinking'; am.textContent = 'Claude denkt nach …'; log.append(am);
   btn.disabled = true; stop.hidden = false; const ctl = new AbortController(); stop.onclick = () => ctl.abort();
   const turns = [{ role: 'user', content: askPrompt(q, a.ctx()) }, { role: 'assistant', content: 'Verstanden. Was möchtest du zu dieser Aufgabe wissen?' }, ...q.chat.slice(-10)];
   try {
-    const { text: ans } = await SAMPLE(turns, { cache: false, signal: ctl.signal, onText: ({ text: t }) => { am.classList.remove('thinking'); am.innerHTML = safeMD(t); } });
-    am.innerHTML = safeMD(ans); q.chat.push({ role: 'assistant', content: ans });
+    const ans = SAMPLE ? (await SAMPLE(turns, { cache: false, signal: ctl.signal, onText: ({ text: t }) => { am.classList.remove('thinking'); am.innerHTML = safeMD(t); } })).text : await askAPI(turns, ctl.signal);
+    am.classList.remove("thinking"); am.innerHTML = safeMD(ans); q.chat.push({ role: 'assistant', content: ans });
   } catch (err) {
     am.classList.remove('thinking');
+    if (err && err.name === 'AbortError') err.code = 'cancelled';
     if (err && err.text) { am.innerHTML = safeMD(err.text); q.chat.push({ role: 'assistant', content: err.text }); }
     else { am.remove(); q.chat.pop(); }
     const code = err && err.code;
     if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(code)) { box.querySelector('.ask-note').textContent = 'Fragen an Claude sind hier nicht erlaubt.'; f.hidden = true; }
-    else if (code !== 'cancelled') box.querySelector('.ask-note').textContent = code === 'rate_limited' ? 'Gerade zu viele Fragen. Versuch es in ein paar Minuten nochmal.' : 'Das hat nicht geklappt. Versuch es nochmal.';
+    else if (code !== 'cancelled') box.querySelector('.ask-note').textContent = code === 'rate_limited' ? 'Gerade zu viele Fragen. Versuch es in ein paar Minuten nochmal.' : code === 'bad_key' ? 'Der API-Schlüssel wurde abgelehnt. Prüfe ihn unten.' : 'Das hat nicht geklappt. Versuch es nochmal.';
   } finally { btn.disabled = false; stop.hidden = true; log.scrollTop = log.scrollHeight; }
+});
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest && e.target.closest('.key-f'); if (!f) return;
+  e.preventDefault(); const v = f.querySelector('input').value.trim(); KEY.set(v); f.querySelector('input').value = '';
+  f.closest('.ask-key').querySelector('.ask-note').textContent = v ? 'Gespeichert. Claude antwortet jetzt direkt hier.' : 'Schlüssel gelöscht.';
 });
 </script>
 
